@@ -84,8 +84,8 @@ You need rpcd and `uhttpd-mod-ubus`, which come with LuCI on stock OpenWrt image
 `rpcd` folder to the router and run the installer there:
 
 ```
-scp -O -r rpcd root@192.168.1.1:/tmp/openwrt-ubus-mcp
-ssh -t root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/install.sh --write
+scp -O -r rpcd root@192.168.1.1:/tmp/
+ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh --write
 ```
 
 It asks for a password (12 characters or more) and stores only its hash, made with
@@ -95,9 +95,11 @@ duplicates, instead of adding another.
 
 Things that trip people up:
 - `scp -O` is needed because OpenWrt's dropbear has no SFTP server.
+- Copy to `/tmp/` as shown, not to a named folder: when the target folder already exists, a
+  second `scp -r` puts the files one level deeper and you'd run the old copy.
 - The installer restarts rpcd, which logs everyone out of LuCI. Just log in again.
 
-To undo it, run `ssh root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/uninstall.sh`. It removes the
+To undo it, run `ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh`. It removes the
 login and the ACL, and lists any `mcp_*` entries still in `dhcp` or `firewall` so you can
 remove them too. If you'd rather set it up by hand, [rpcd/login.example](rpcd/login.example)
 shows the login section.

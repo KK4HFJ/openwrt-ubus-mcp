@@ -18,7 +18,7 @@ from pathlib import Path
 
 from openwrt_ubus_mcp.redact import MASK, SecretStore, redact
 from openwrt_ubus_mcp.server import Settings, build_server
-from openwrt_ubus_mcp.ubus import UbusAccessDenied, UbusClient
+from openwrt_ubus_mcp.ubus import UbusAccessDenied, UbusClient, UbusError
 
 
 def load_dotenv(path: Path) -> None:
@@ -57,14 +57,23 @@ async def main() -> int:
         for obj, method, args in [
             ("file", "read", {"path": "/etc/passwd"}),
             ("file", "exec", {"command": "/bin/true"}),
-            ("uci", "set", {"config": "system", "values": {}}),
+            # A section that doesn't exist: if the ACL ever let this through, rpcd would answer
+            # "not found" and nothing would change, so the probe is safe either way.
+            ("uci", "set", {"config": "system", "section": "mcp_acl_probe", "values": {"probe": "1"}}),
+            ("uci", "set", {"config": "network", "section": "mcp_acl_probe", "values": {"probe": "1"}}),
             ("rc", "list", {}),
         ]:
             try:
                 await raw.call(obj, method, args)
                 raise SystemExit(f"ACL FAIL: {obj} {method} was allowed")
             except UbusAccessDenied:
-                refused.append(f"{obj} {method}")
+                pass
+            except UbusError as e:
+                # rpcd refuses a method outside the ACL with -32002, and a config outside it with
+                # ubus status 6 (the write login is allowed `uci set`, but only on dhcp and firewall).
+                if e.code != 6:
+                    raise SystemExit(f"ACL FAIL: {obj} {method} {args.get('config', '')} gave {e}") from None
+            refused.append(f"{obj} {method} {args.get('config', '')}".strip())
     print(f"secret values learned from the router: {len(reference)}")
     print(f"refused by the ACL, as expected: {', '.join(refused)}")
 

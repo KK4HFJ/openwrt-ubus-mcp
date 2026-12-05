@@ -580,3 +580,40 @@ test fails.
 
 **What a reader would trip on:** a router isn't a full Linux box. Check which BusyBox applets
 OpenWrt actually enables before using one in a router-side script.
+
+**Second try, same error.** The fixed script had reached the router, but one folder deeper. The
+README said `scp -O -r rpcd root@…:/tmp/openwrt-ubus-mcp`. The first time, that creates
+`/tmp/openwrt-ubus-mcp/` with the files in it. The second time the folder already exists, so `scp -r`
+copies `rpcd` *into* it, as `/tmp/openwrt-ubus-mcp/rpcd/`, and the `ssh` line ran the old copy left
+from the first try. Now the copy goes to `/tmp/` and runs `/tmp/rpcd/install.sh`, the same path
+every time.
+
+**Third try: it worked** (06:58Z, the fixed copy run from where it had landed):
+
+```
+Password for rpcd login mcp:
+Again:
+updated rpcd login mcp
+access: read and write (static leases, port forwards, firewall rules)
+rpcd restarted: LuCI sessions were logged out.
+```
+
+"updated", not "added": the existing login was reused and its password re-set to the same
+value, so the running server kept working. The container recovered from the rpcd restart on its
+own: its old session was gone, and the client logged in again once.
+
+**The live check then failed, and that was the check's fault.** Its ACL probe tried `uci set` on
+`system` with empty values and expected "access denied". With the read-only login that is what
+happens, because the method itself isn't allowed. With the write login `uci set` *is* allowed (for
+dhcp and firewall), so rpcd looks at the arguments first and answers "invalid argument". The
+probe now names a section that doesn't exist and gives it a value. It accepts either of rpcd's two
+refusals (-32002 for a method, ubus status 6 for a config), and it also probes `network`. If the
+ACL were ever wrong, the call would fail with "not found" and change nothing. Result:
+
+```
+refused by the ACL, as expected: file read, file exec, uci set system, uci set network, rc list
+PASS: every tool answered, no secret value in any output
+```
+
+A write preview (a lease for a made-up MAC, not confirmed) staged the expected four changes and
+left nothing pending.

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Install the openwrt-ubus-mcp ACL and its rpcd login on an OpenWrt router. Run it ON the router (ash/BusyBox):
 #
-#   scp -O -r rpcd root@192.168.1.1:/tmp/openwrt-ubus-mcp
-#   ssh -t root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/install.sh            # read-only login
-#   ssh -t root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/install.sh --write    # also the write tools
+#   scp -O -r rpcd root@192.168.1.1:/tmp/
+#   ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh            # read-only login
+#   ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh --write    # also the write tools
 #
 # The password is asked for (or read from stdin when it isn't a terminal) and stored only as a hash made with
 # uhttpd -m. Running it again updates the same login: there is always exactly one login with this username.

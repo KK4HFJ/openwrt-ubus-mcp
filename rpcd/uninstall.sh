@@ -1,7 +1,7 @@
 #!/bin/sh
 # Remove the openwrt-ubus-mcp rpcd login(s) and ACL from an OpenWrt router. Run it ON the router:
 #
-#   ssh root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/uninstall.sh [--user NAME]
+#   ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh [--user NAME]
 #
 # Entries the server made (sections named mcp_* in dhcp and firewall) are left alone; it lists them so you can
 # remove them in LuCI or with the server's own remove tools first. Restarting rpcd logs everyone out of LuCI.
