@@ -424,9 +424,9 @@ uci changes (firewall): []
 ```
 
 In LuCI the rule appeared in **Network → Firewall → Traffic Rules** (disabled) and was gone
-after the 30 s. Screenshot of it present: `docs/img/rollback-test-present.png`.
+after the 30 s. Screenshot of it present: `docs/img/rollback-2-present.png` (re-shot 12-05; see the 07:34Z entry).
 
-![The disabled test rule in LuCI's Traffic Rules, before the router rolled it back](img/rollback-test-present.png)
+![The disabled test rule in LuCI's Traffic Rules, before the router rolled it back](img/rollback-2-present.png)
 
 **Why it matters.** This is the whole safety story: the server can't leave a router in a
 state it didn't confirm, even if the server, the network or the check fails. The router keeps
@@ -699,3 +699,79 @@ console is planned, not built. Checked against the code and live results before 
 - writes to network, wireless, system and rpcd are all refused, re-verified live today
 - the whitepaper's background now matches its own corrected comparison ("over SSH, through
   software installed on the router, or read-only")
+
+---
+
+## 2026-12-05 07:34Z — Screenshot run: all three sets, live
+
+Neither chat nor I get messages in real time, so we ran one fixed UTC timetable on separate NTP
+clocks:
+- I ran a script on the Pi that made each change through the MCP server's own write code at an
+  exact second after T0.
+- chat captured LuCI, in Steve's Chrome, at the matching seconds.
+- Every change undid itself on schedule whether or not anything was captured. A was undone by the
+  router's rollback; B and C were removed by the script.
+- The script compared the firewall and dhcp hashes against their values before the run, and
+  would have stopped and cleaned up on any failure.
+
+An earlier attempt at 07:25Z was stopped by Steve after set B. The router was checked identical to
+before, and the run was repeated in full.
+
+**The script log (T0 = 07:34:00Z):**
+
+```
+07:29:34.09Z before: firewall 29b88206edbb  dhcp 039ad1f4d80e  staged {}
+07:34:00.08Z T0+0 s: A: add disabled rule, apply with rollback, NO confirm
+               +  0.0s uci apply (rollback armed, 30 s)
+               +  5.0s waited 5 s for services to reload
+               +  5.0s check 1: FAILED            (on purpose: the check is stubbed to fail)
+               +  7.2s differs: firewall.mcp_rule_rollback_test new
+               + 31.9s config is back as before (rolled back by the router)
+               + 32.0s cleared 6 change(s) rpcd put back as staged in our session
+07:34:45.06Z   staged {}  firewall 29b88206edbb (same as before)
+07:36:00.05Z T0+120 s: B: add + confirm lease mcp-demo
+               applied: 02:00:5E:00:00:A2 -> 192.168.1.201; check +5.1 s: router answers; uci confirm
+07:37:30.05Z T0+210 s: B: remove + confirm mcp-demo
+               applied; check +5.1 s; uci confirm
+07:37:45.02Z   dhcp 039ad1f4d80e (same as before)
+07:39:00.07Z T0+300 s: C: add + confirm forward demo-forward
+               applied: wan:18080/tcp -> 192.168.1.200:80; check +5.1 s; uci confirm
+07:40:30.05Z T0+390 s: C: remove + confirm demo-forward
+               applied; check +5.1 s; uci confirm
+07:40:45.06Z   firewall 29b88206edbb (same as before)  staged {}
+07:40:45.06Z DONE: every change made and undone on schedule; router as before
+```
+
+**chat's captures**, all on time:
+
+| Capture | When |
+|---|---|
+| A before | T0−20 s |
+| A present | +10 s |
+| A gone | +45 s |
+| B before | +100 s |
+| B present | +140 s |
+| B gone | +225 s |
+| C before | +280 s |
+| C present | +320 s |
+| C gone | +405 s |
+
+**In every set, "before" and "gone" are byte-identical PNGs** (checked with `cmp`). That's a
+visual proof, alongside the config hashes, that the router went back exactly as it was.
+
+Anonymized by chat, and checked again before adding them:
+- each image is cropped to its table
+- on the lease page, the real devices' rows are blacked out with solid pixels (RGB, no alpha, so
+  nothing shows through)
+- no hostnames, SSIDs, real MACs or private-network details
+- the PNGs carry only a standard colour profile, no text metadata
+
+Steve OK'd all nine.
+
+| Set | Before | Present | Gone |
+|---|---|---|---|
+| A: rollback (Traffic Rules) | ![](img/rollback-1-before.png) | ![](img/rollback-2-present.png) | ![](img/rollback-3-gone.png) |
+| B: static lease | ![](img/lease-1-before.png) | ![](img/lease-2-present.png) | ![](img/lease-3-gone.png) |
+| C: port forward | ![](img/forward-1-before.png) | ![](img/forward-2-present.png) | ![](img/forward-3-gone.png) |
+
+These replace the earlier single `rollback-test-present.png` from phase 2.

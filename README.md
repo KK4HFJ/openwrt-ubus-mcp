@@ -49,10 +49,14 @@ purpose (see [Limits](#limits)). It is not affiliated with the OpenWrt project.
    value. Tests enforce it, and the live check compares every output against the router's
    real secrets.
 
-![A rule the server added, shown in LuCI while the rollback timer runs](docs/img/rollback-test-present.png)
+| Before | Applied, not confirmed (+10 s) | Rolled back by the router (+45 s) |
+|---|---|---|
+| ![LuCI Traffic Rules before the test](docs/img/rollback-1-before.png) | ![The disabled test rule mcp:rollback-test at the bottom of the list](docs/img/rollback-2-present.png) | ![The same list after the router's rollback](docs/img/rollback-3-gone.png) |
 
-*A test rule (disabled, so it changed nothing), seen in LuCI during the rollback test. The
-server deliberately didn't confirm it, and the router removed it by itself 30 s after apply.*
+*The rollback test in LuCI's Traffic Rules. The server added a disabled rule, `mcp:rollback-test`,
+so it changed nothing, and deliberately didn't confirm it. The router removed it by itself 30 s
+after apply. The "before" and "after" images are byte-identical files.
+[More screenshots](docs/NOTEBOOK.md#2026-12-05-0734z--screenshot-run-all-three-sets-live).*
 
 ## Tools
 
