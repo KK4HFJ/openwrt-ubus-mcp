@@ -775,3 +775,45 @@ Steve OK'd all nine.
 | C: port forward | ![](img/forward-1-before.png) | ![](img/forward-2-present.png) | ![](img/forward-3-gone.png) |
 
 These replace the earlier single `rollback-test-present.png` from phase 2.
+
+---
+
+## 2026-12-05 08:55Z — Released: 0.1.0, then 0.1.1
+
+chat ran the publish steps on Steve's word, using Chrome where it had to and the n8n flows where
+it could. Each step was checked from the Pi.
+
+| Step | What happened |
+|---|---|
+| 1 | PyPI pending publisher. It does *not* reserve the name; only the first upload does. The name was checked as still free just before step 5. |
+| 2 | GitHub environment `pypi`. Required reviewers only exist on public repos, so it was added after step 3, then removed at Steve's request (no approval click). |
+| 3 | Repo made public. |
+| 4 | Tag and release `v0.1.0` on `9e91bbf`, after `ci` and `secrets` were green. |
+| 5 | publish #1, registry off: GHCR amd64 + arm64, and PyPI through trusted publishing. Wheel and sdist both carry attestations. |
+| 6 | Nothing to do: the GHCR package took "public" from the public repo on its first push. |
+| 7 | publish #2, registry on: the MCP Registry lists `io.github.KK4HFJ/openwrt-ubus-mcp` 0.1.0. |
+
+**0.1.0's PyPI page had broken images and links** (Steve spotted it). The README used
+repository-relative paths (`docs/img/…`, `docs/roadmap/…`). GitHub resolves those; PyPI has no
+repository to resolve them against. PyPI never lets a released version's description be edited,
+so the fix is **0.1.1**:
+- every image now uses a `raw.githubusercontent.com/…/main/` URL, and every link a
+  `github.com/…/blob/main/` URL
+- a test fails on any relative link or image in the README; putting one back makes it fail
+
+I pinned to `main`, not the tag, so the GitHub page wouldn't show broken images before `v0.1.1`
+existed. The cost: if an image is ever renamed, older PyPI pages lose it.
+
+**Checks after 0.1.1** (publish #3, tag `v0.1.1` on `74ef0ea`):
+- `pip install openwrt-ubus-mcp==0.1.1` in a clean venv; `--version` prints 0.1.1.
+- The PyPI description has no relative links left. chat confirmed in the browser that the images
+  and links load.
+- `ghcr.io/kk4hfj/openwrt-ubus-mcp:0.1.1` pulls anonymously, for amd64 and arm64. `--version`
+  prints 0.1.1, and its registry label matches `server.json`.
+- The MCP Registry lists 0.1.1 as latest, pointing at PyPI 0.1.1 and the 0.1.1 image. 0.1.0
+  stays listed.
+- The live check, run on the lab router with the PyPI build (not the source tree): PASS, with
+  all five ACL refusals.
+
+Registry search goes by name: `?search=io.github.KK4HFJ` finds it, but `?search=openwrt-ubus-mcp`
+didn't when chat tried it.

@@ -10,7 +10,7 @@ confirmed only after a fresh login proves the router still answers, so a bad fir
 reverts itself instead of locking you out. Wi-Fi keys and passwords are redacted before
 anything leaves the server.
 
-Status: **v0.1.0**, December 2026. MIT licensed. The engineering notebook
+Status: **v0.1.1**, December 2026, on [PyPI](https://pypi.org/project/openwrt-ubus-mcp/), GHCR and the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.KK4HFJ/openwrt-ubus-mcp). MIT licensed. The engineering notebook
 ([docs/NOTEBOOK.md](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md)) records how it was built and live-tested, including the
 rpcd behaviour the live tests uncovered.
 
