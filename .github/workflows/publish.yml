@@ -90,6 +90,9 @@ jobs:
           cd /tmp && /tmp/v/bin/python -I -c "import openwrt_ubus_mcp.server, openwrt_ubus_mcp.writes"
           /tmp/v/bin/openwrt-ubus-mcp --help >/dev/null
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # a second run (e.g. with registry ticked after making the GHCR package public) must not fail here
+          skip-existing: true
 
   registry:
     needs: [check, image, pypi]
