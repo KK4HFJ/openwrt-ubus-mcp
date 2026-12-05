@@ -1,0 +1,27 @@
+title = "openwrt-ubus-mcp"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "tailscale-key"
+description = "Tailscale auth or API key"
+regex = '''tskey-[a-z]+-[A-Za-z0-9]{10,}'''
+
+[[rules]]
+id = "tailnet-name"
+description = "Tailscale MagicDNS name"
+regex = '''[a-z0-9-]+\.tail[0-9a-f]{4,}\.ts\.net'''
+
+[[rules]]
+id = "tailscale-ip"
+description = "Tailscale CGNAT address"
+regex = '''\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'''
+
+[[rules]]
+id = "crypt-hash"
+description = "Password hash (rpcd login)"
+regex = '''\$(1|5|6)\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{20,}'''
+
+[allowlist]
+description = "OpenWrt defaults used in docs and examples"
+regexes = ['''192\.168\.1\.1\b''']

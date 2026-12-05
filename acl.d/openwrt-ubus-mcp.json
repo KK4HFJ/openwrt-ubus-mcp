@@ -1,0 +1,17 @@
+{
+	"openwrt-ubus-mcp-read": {
+		"description": "openwrt-ubus-mcp: read-only status",
+		"read": {
+			"ubus": {
+				"system": [ "board", "info" ],
+				"network.interface": [ "dump", "status" ],
+				"network.device": [ "status" ],
+				"iwinfo": [ "devices", "info", "assoclist" ],
+				"luci-rpc": [ "getDHCPLeases", "getHostHints", "getNetworkDevices", "getWirelessDevices" ],
+				"log": [ "read" ],
+				"uci": [ "configs", "get" ]
+			},
+			"uci": [ "network", "dhcp", "firewall", "system", "wireless" ]
+		}
+	}
+}
