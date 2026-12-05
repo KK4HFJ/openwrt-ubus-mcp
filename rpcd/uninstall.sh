@@ -22,7 +22,15 @@ n=0
 for s in $SECTIONS; do uci delete "rpcd.$s"; n=$((n + 1)); done
 [ $n -gt 0 ] && uci commit rpcd
 echo "removed $n rpcd login(s) named $USER_NAME"
-rm -f "${OPENWRT_MCP_ACL_DIR:-/usr/share/rpcd/acl.d}/openwrt-ubus-mcp.json" && echo "removed the ACL"
+ACL=${OPENWRT_MCP_ACL_DIR:-/usr/share/rpcd/acl.d}/openwrt-ubus-mcp.json
+SYSUPGRADE_CONF=${OPENWRT_MCP_SYSUPGRADE_CONF:-/etc/sysupgrade.conf}
+rm -f "$ACL" && echo "removed the ACL"
+if [ -f "$SYSUPGRADE_CONF" ] && grep -qxF "$ACL" "$SYSUPGRADE_CONF"; then
+	# rewrite in place (cat >, not mv) so the file keeps its owner and mode
+	grep -vxF "$ACL" "$SYSUPGRADE_CONF" > "$SYSUPGRADE_CONF.tmp" || true
+	cat "$SYSUPGRADE_CONF.tmp" > "$SYSUPGRADE_CONF" && rm -f "$SYSUPGRADE_CONF.tmp"
+	echo "removed the ACL from $SYSUPGRADE_CONF"
+fi
 ${OPENWRT_MCP_RPCD_INIT:-/etc/init.d/rpcd} restart
 echo "rpcd restarted: LuCI sessions were logged out."
 

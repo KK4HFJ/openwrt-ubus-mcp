@@ -113,8 +113,14 @@ def router(tmp_path: Path) -> dict:
         "FAKE_UCI_STATE": str(state),
         "OPENWRT_MCP_ACL_DIR": str(acl_dir),
         "OPENWRT_MCP_RPCD_INIT": str(tmp_path / "rpcd-init"),
+        "OPENWRT_MCP_SYSUPGRADE_CONF": str(tmp_path / "sysupgrade.conf"),
     }
-    return {"env": env, "state": state, "acl": acl_dir, "tmp": tmp_path}
+    # OpenWrt's default /etc/sysupgrade.conf: comments only
+    (tmp_path / "sysupgrade.conf").write_text(
+        "## This file contains files and directories that should\n"
+        "## be preserved during an upgrade.\n\n# /etc/example.conf\n# /etc/openvpn/\n"
+    )
+    return {"env": env, "state": state, "acl": acl_dir, "tmp": tmp_path, "conf": tmp_path / "sysupgrade.conf"}
 
 
 def run(router: dict, script: str, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
@@ -241,3 +247,41 @@ def test_install_on_a_terminal_refuses_mismatched_passwords(router: dict) -> Non
     rc, out = run_on_tty(router, typed=[b"first-password-here\n", b"second-password-here\n"])
     assert rc != 0 and "the passwords differ" in out
     assert logins(router) == []
+
+
+def acl_line(router: dict) -> str:
+    return str(router["acl"] / "openwrt-ubus-mcp.json")
+
+
+def test_install_lists_the_acl_in_sysupgrade_conf_once(router: dict) -> None:
+    before = router["conf"].read_text()
+    for _ in range(3):
+        assert run(router, "install.sh", stdin=PW).returncode == 0
+    lines = router["conf"].read_text().splitlines()
+    assert lines.count(acl_line(router)) == 1
+    assert router["conf"].read_text().startswith(before)  # the existing content is kept as it was
+
+
+def test_install_does_not_glue_onto_a_last_line_without_newline(router: dict) -> None:
+    router["conf"].write_text("/etc/mine.conf")  # no trailing newline
+    assert run(router, "install.sh", stdin=PW).returncode == 0
+    assert router["conf"].read_text().splitlines() == ["/etc/mine.conf", acl_line(router)]
+
+
+def test_install_creates_sysupgrade_conf_if_missing(router: dict) -> None:
+    router["conf"].unlink()
+    assert run(router, "install.sh", stdin=PW).returncode == 0
+    assert router["conf"].read_text().splitlines() == [acl_line(router)]
+
+
+def test_uninstall_removes_only_our_sysupgrade_line(router: dict) -> None:
+    router["conf"].write_text("/etc/mine.conf\n")
+    assert run(router, "install.sh", stdin=PW).returncode == 0
+    router["conf"].chmod(0o640)
+    r = run(router, "uninstall.sh")
+    assert r.returncode == 0, r.stderr
+    assert "removed the ACL from" in r.stdout
+    assert router["conf"].read_text() == "/etc/mine.conf\n"
+    assert router["conf"].stat().st_mode & 0o777 == 0o640  # rewritten in place
+    assert not (router["tmp"] / "sysupgrade.conf.tmp").exists()
+    assert run(router, "uninstall.sh").returncode == 0  # and again, with nothing to remove

@@ -656,3 +656,46 @@ straight away.
 answers "not found" (ubus status 4). The server already skipped it when learning secrets, but
 `uci_show wireless` returned an error. Now it returns no sections and a note, with a test. The live
 check skips the Wi-Fi key check on such a router.
+
+---
+
+## 2026-12-05 07:15 — Keeping the ACL through a firmware upgrade; roadmap docs
+
+**The problem** (raised by chat; Steve approved the fix for v0.1). `sysupgrade` keeps
+`/etc/config/rpcd`, so the `mcp` login survives an upgrade. It doesn't keep
+`/usr/share/rpcd/acl.d/openwrt-ubus-mcp.json`, so the login would come back with **no
+permissions**.
+
+**Fix.** `install.sh` appends the ACL's path to `/etc/sysupgrade.conf`. It adds no duplicate on
+reruns, creates the file if it's missing, and adds a newline first if the file's last line has
+none. `uninstall.sh` removes exactly that line, rewriting the file in place so its mode is kept.
+There are four new tests, and three broken versions (no duplicate check, no newline guard, no
+removal on uninstall) are each caught.
+
+**Proof, on the 24.10.8 VM, with real upgrades** (re-flashing the same image, keeping settings):
+
+```
+before the new installer:  sysupgrade -l lists /etc/config/rpcd only
+after it:                  sysupgrade -l and a sysupgrade -b archive also list
+                           /usr/share/rpcd/acl.d/openwrt-ubus-mcp.json
+
+run 1, with the line:      marker /root/not-kept GONE | ACL present | mcp logins 1 -> live check PASS
+run 2, line removed first: marker /root/not-kept GONE | ACL GONE    | mcp logins 1
+                           -> the server is refused even `system board`
+```
+
+The marker file proves the disk really was rewritten. Run 2 is the failure chat predicted: the
+login survives, its permissions don't. Uninstall then removed the line, and `sysupgrade -l` was
+back to `/etc/config/rpcd` only. On the lab router this is checked with `sysupgrade -l` only; no
+upgrade.
+
+**Roadmap docs.** chat's executive summary and whitepaper are in [docs/roadmap/](roadmap/)
+([summary](roadmap/EXECUTIVE-SUMMARY.md), [whitepaper](roadmap/WHITEPAPER.md)). Both say the fleet
+console is planned, not built. Checked against the code and live results before adding them:
+- the test count is now 122
+- 24.10.8 is tested (it was "planned")
+- the check makes up to three tries, 3 s apart
+- the chip is an MT7628AN
+- writes to network, wireless, system and rpcd are all refused, re-verified live today
+- the whitepaper's background now matches its own corrected comparison ("over SSH, through
+  software installed on the router, or read-only")

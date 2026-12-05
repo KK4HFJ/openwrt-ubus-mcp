@@ -93,6 +93,11 @@ It asks for a password (12 characters or more) and stores only its hash, made wi
 `--write` for a read-only login. Running it again updates the same login, removing any
 duplicates, instead of adding another.
 
+It also lists the ACL file in `/etc/sysupgrade.conf`. A firmware upgrade keeps `/etc/config/rpcd`
+(the login) but not files added under `/usr/share`, so without that line the login would survive
+an upgrade with no permissions at all. Tested with real upgrades: with the line the ACL is kept;
+without it, it is lost.
+
 Things that trip people up:
 - `scp -O` is needed because OpenWrt's dropbear has no SFTP server.
 - Copy to `/tmp/` as shown, not to a named folder: when the target folder already exists, a
@@ -100,7 +105,7 @@ Things that trip people up:
 - The installer restarts rpcd, which logs everyone out of LuCI. Just log in again.
 
 To undo it, run `ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh`. It removes the
-login and the ACL, and lists any `mcp_*` entries still in `dhcp` or `firewall` so you can
+login, the ACL and its `sysupgrade.conf` line, and lists any `mcp_*` entries still in `dhcp` or `firewall` so you can
 remove them too. If you'd rather set it up by hand, [rpcd/login.example](rpcd/login.example)
 shows the login section.
 
@@ -193,6 +198,13 @@ suit you better.
 | 24.10.8 | Tested in a KVM virtual machine (the official armsr-armv8 image, no Wi-Fi): `install.sh` (twice, with one login left), every read tool, adding and removing a lease, and the forced rollback. rpcd behaves the same as on 25.12. |
 
 Reports for other versions are welcome as issues.
+
+## Roadmap
+
+openwrt-ubus-mcp is meant to become the control layer of a small fleet console: many routers, staged
+rollouts that stop at the first failure, health monitoring, and token enrollment. That console is
+**planned, not built**. See the [executive summary](docs/roadmap/EXECUTIVE-SUMMARY.md) and the
+[whitepaper](docs/roadmap/WHITEPAPER.md).
 
 ## Development
 

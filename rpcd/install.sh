@@ -14,6 +14,7 @@ USER_NAME=mcp
 WRITE=0
 ACL_NAME=openwrt-ubus-mcp.json
 ACL_DIR=${OPENWRT_MCP_ACL_DIR:-/usr/share/rpcd/acl.d}
+SYSUPGRADE_CONF=${OPENWRT_MCP_SYSUPGRADE_CONF:-/etc/sysupgrade.conf}
 
 usage() { echo "usage: $0 [--write] [--user NAME]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -48,6 +49,16 @@ case "$HASH" in '$1$'*) ;; *) echo "uhttpd -m gave no hash" >&2; exit 1 ;; esac
 # --- the ACL
 cp "$HERE/acl.d/$ACL_NAME" "$ACL_DIR/$ACL_NAME"
 chmod 644 "$ACL_DIR/$ACL_NAME"
+
+# --- keep the ACL through a firmware upgrade. sysupgrade keeps /etc/config/rpcd (the login) but not files
+# added under /usr/share, so without this line the login would lose its permissions after an upgrade.
+touch "$SYSUPGRADE_CONF"
+if ! grep -qxF "$ACL_DIR/$ACL_NAME" "$SYSUPGRADE_CONF"; then
+	# don't glue our line onto a last line that has no newline
+	if [ -s "$SYSUPGRADE_CONF" ] && [ -n "$(tail -c 1 "$SYSUPGRADE_CONF")" ]; then echo >> "$SYSUPGRADE_CONF"; fi
+	echo "$ACL_DIR/$ACL_NAME" >> "$SYSUPGRADE_CONF"
+	echo "listed the ACL in $SYSUPGRADE_CONF (kept through sysupgrade)"
+fi
 
 # --- exactly one login with this username: keep the first, delete any others (from the last, so indexes hold)
 SECTIONS=$(uci -q -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='$USER_NAME'\$/\1/p")
