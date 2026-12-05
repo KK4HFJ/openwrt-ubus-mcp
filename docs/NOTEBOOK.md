@@ -817,3 +817,24 @@ existed. The cost: if an image is ever renamed, older PyPI pages lose it.
 
 Registry search goes by name: `?search=io.github.KK4HFJ` finds it, but `?search=openwrt-ubus-mcp`
 didn't when chat tried it.
+
+---
+
+## 2026-12-05 09:45Z — One-action releases; Glama listing
+
+**Release standard** (chat's `release-standard.md`, after this repo's messy first release):
+- `publish.yml` now runs on `release: published`. One run does the check, GHCR, PyPI, a wait until
+  PyPI serves the version, then the MCP Registry.
+- The `registry` input is gone. "Run workflow" by hand, with no inputs, re-runs everything for
+  the version on main. Each step is safe to repeat: PyPI skips files it already has, and the
+  registry step skips a version that's already registered. I tested that check against the live
+  registry: 0.1.0 and 0.1.1 are skipped, 0.1.2 would be published.
+- On a release event, the check job also requires the release tag to be `v<version>`.
+- actionlint is clean.
+
+The next release is one action: the n8n "Release a KK4HFJ package" form, after the version bump,
+the CHANGELOG entry and a green CI. Per chat, it isn't tested with a dummy release; the next real
+patch is the test.
+
+**Glama:** `glama.json` (maintainers KK4HFJ) claims the listing, and the README carries Glama's
+score badge, which awesome-mcp-servers wants as a backlink. The README also links the blog post.

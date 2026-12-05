@@ -2,6 +2,8 @@
 
 <!-- mcp-name: io.github.KK4HFJ/openwrt-ubus-mcp -->
 
+[![openwrt-ubus-mcp MCP server](https://glama.ai/mcp/servers/KK4HFJ/openwrt-ubus-mcp/badges/score.svg)](https://glama.ai/mcp/servers/KK4HFJ/openwrt-ubus-mcp)
+
 openwrt-ubus-mcp lets an AI assistant manage an OpenWrt router **without SSH, root, or any
 software installed on the router**. It talks only to the router's own ubus JSON-RPC API, the
 one LuCI uses, as a dedicated login, so **the router itself** enforces what the AI may touch,
@@ -12,7 +14,8 @@ anything leaves the server.
 
 Status: **v0.1.1**, December 2026, on [PyPI](https://pypi.org/project/openwrt-ubus-mcp/), GHCR and the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.KK4HFJ/openwrt-ubus-mcp). MIT licensed. The engineering notebook
 ([docs/NOTEBOOK.md](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md)) records how it was built and live-tested, including the
-rpcd behaviour the live tests uncovered.
+rpcd behaviour the live tests uncovered. The story behind it, in plain words: [Letting Claude manage my OpenWrt router, without giving
+it the keys](https://kk4hfj.com/blog/openwrt-ubus-mcp).
 
 ## What it is, and what it isn't
 

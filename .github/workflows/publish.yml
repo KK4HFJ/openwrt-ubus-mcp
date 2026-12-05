@@ -1,20 +1,17 @@
-# Publish a release: the image to GHCR, the package to PyPI, then server.json to the MCP Registry.
-# By hand only (Actions tab or n8n's "run Actions workflow"); nothing here runs on a push or a tag.
-# The version comes from the package on main; the v<version> tag must exist, and that tagged commit is built.
+# Publish a release: the image to GHCR, the package to PyPI, then server.json to the MCP Registry, in one run.
+# Runs when a GitHub release is published (the n8n "Release a KK4HFJ package" form does that), building the
+# release's tag. "Run workflow" by hand re-runs it for the version on main, whose v<version> tag must exist;
+# every step is safe to repeat (PyPI skips an existing file, the registry step skips a registered version).
 #
 # One-time setup on pypi.org: add a pending trusted publisher for project "openwrt-ubus-mcp", owner KK4HFJ,
 # repository openwrt-ubus-mcp, workflow publish.yml, environment "pypi". No API token is stored anywhere.
-# After the first GHCR push, make the package public (GitHub > Packages > openwrt-ubus-mcp > settings) before
-# the registry job: the MCP Registry reads the image's ownership label.
+# An image pushed from a public repo is public already; the MCP Registry reads its ownership label.
 name: publish
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
-    inputs:
-      registry:
-        description: Also publish server.json to the MCP Registry
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -26,13 +23,20 @@ jobs:
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
       - name: Versions agree (package, server.json, git tag)
         id: v
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           py=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/openwrt_ubus_mcp/__init__.py)
           sj=$(python3 -c "import json;d=json.load(open('server.json'));print(d['version']);assert all(p.get('version',d['version'])==d['version'] and (p['registryType']!='oci' or p['identifier'].endswith(':'+d['version'])) for p in d['packages'])")
           echo "package $py, server.json $sj"
           test -n "$py" && test "$py" = "$sj"
+          if [ -n "$RELEASE_TAG" ]; then
+            test "$RELEASE_TAG" = "v$py" || { echo "release tag $RELEASE_TAG is not v$py"; exit 1; }
+          fi
           git ls-remote --exit-code --tags origin "refs/tags/v$py" >/dev/null || { echo "no tag v$py"; exit 1; }
           echo "version=$py" >> "$GITHUB_OUTPUT"
 
@@ -91,12 +95,11 @@ jobs:
           /tmp/v/bin/openwrt-ubus-mcp --help >/dev/null
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          # a second run (e.g. with registry ticked after making the GHCR package public) must not fail here
+          # a re-run by hand must not fail on files PyPI already has
           skip-existing: true
 
   registry:
     needs: [check, image, pypi]
-    if: inputs.registry
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
@@ -118,7 +121,22 @@ jobs:
             --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
           tar xzf "$archive" mcp-publisher
-      - name: Publish server.json
+      - name: Wait until PyPI serves the version
+        # the registry checks the PyPI package exists, and PyPI's JSON API can lag the upload by a minute or two
         run: |
+          v=${{ needs.check.outputs.version }}
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null "https://pypi.org/pypi/openwrt-ubus-mcp/$v/json" && { echo "PyPI serves $v"; exit 0; }
+            sleep 10
+          done
+          echo "PyPI still doesn't serve $v after 5 minutes"; exit 1
+      - name: Publish server.json (skipped if this version is registered already)
+        run: |
+          v=${{ needs.check.outputs.version }}
+          name=$(python3 -c "import json;print(json.load(open('server.json'))['name'])")
+          if curl -fsS "https://registry.modelcontextprotocol.io/v0/servers?search=$name&version=$v" |
+              python3 -c "import json,sys;d=json.load(sys.stdin);sys.exit(0 if any(s.get('server',s)['name']=='$name' and s.get('server',s)['version']=='$v' for s in d['servers']) else 1)"; then
+            echo "$name $v is already in the MCP Registry"; exit 0
+          fi
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
