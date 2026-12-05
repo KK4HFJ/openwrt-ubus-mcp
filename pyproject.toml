@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openwrt-ubus-mcp"
+dynamic = ["version"]
+description = "MCP server for OpenWrt routers over ubus (rpcd JSON-RPC): no SSH, router-enforced ACL, secrets redacted"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.3,<3",
+    "httpx>=0.27",
+    "uvicorn>=0.30",
+]
+keywords = ["openwrt", "ubus", "rpcd", "mcp", "router"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: System :: Networking",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.23", "asgi-lifespan>=2"]
+
+[project.scripts]
+openwrt-ubus-mcp = "openwrt_ubus_mcp.server:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "openwrt_ubus_mcp.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

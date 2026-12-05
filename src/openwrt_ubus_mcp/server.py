@@ -1,0 +1,212 @@
+"""The MCP server: tool registration, transports and settings."""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import logging
+import os
+import sys
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
+
+from . import __version__, tools
+from .redact import ScrubFilter, SecretStore, clean
+from .ubus import UbusClient, UbusError
+
+log = logging.getLogger("openwrt_ubus_mcp")
+
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+
+INSTRUCTIONS = (
+    "Reads an OpenWrt router's status and configuration through ubus (rpcd), with a "
+    "read-only login. Secrets (Wi-Fi keys, passwords) are always shown as ***."
+)
+
+
+@dataclass
+class Settings:
+    url: str = "http://192.168.1.1/ubus"
+    user: str = "mcp"
+    password: str = ""
+    verify_tls: bool | str = True
+    transport: str = "stdio"
+    http_bind: str = "127.0.0.1"
+    http_port: int = 8765
+    bearer_token: str = ""
+    allowed_hosts: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
+        e = os.environ if env is None else env
+        verify: bool | str = e.get("OPENWRT_VERIFY_TLS", "true")
+        if verify.lower() in ("0", "false", "no"):
+            verify = False
+        elif verify.lower() in ("1", "true", "yes"):
+            verify = True
+        return cls(
+            url=e.get("OPENWRT_URL", cls.url),
+            user=e.get("OPENWRT_USER", cls.user),
+            password=e.get("OPENWRT_PASSWORD", ""),
+            verify_tls=verify,
+            transport=e.get("MCP_TRANSPORT", cls.transport),
+            http_bind=e.get("MCP_HTTP_BIND", cls.http_bind),
+            http_port=int(e.get("MCP_HTTP_PORT", cls.http_port)),
+            bearer_token=e.get("MCP_BEARER_TOKEN", ""),
+            allowed_hosts=[h.strip() for h in e.get("MCP_HTTP_ALLOWED_HOSTS", "").split(",") if h.strip()],
+        )
+
+
+def build_server(client: UbusClient) -> MCPServer:
+    mcp = MCPServer("openwrt-ubus-mcp", version=__version__, instructions=INSTRUCTIONS)
+
+    async def run(fn: Callable[[], Awaitable[Any]]) -> Any:
+        try:
+            result = await fn()
+        except (UbusError, ValueError) as e:
+            # Messages carry the object/method and a status only, never call arguments.
+            raise ToolError(client.secrets.scrub_text(str(e))) from None
+        return clean(result, client.secrets)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def router_info() -> dict[str, Any]:
+        """Router model, firmware release, kernel, uptime, load and memory (ubus system board/info)."""
+        return await run(lambda: tools.router_info(client))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def interfaces() -> dict[str, Any]:
+        """Logical network interfaces (lan, wan ...): up/down, protocol, device, addresses, gateway, DNS."""
+        return await run(lambda: tools.interfaces(client))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def dhcp_leases() -> dict[str, Any]:
+        """Active DHCPv4 and DHCPv6 leases: hostname, IP, MAC and time left (as LuCI shows them)."""
+        return await run(lambda: tools.dhcp_leases(client))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def wifi_status() -> dict[str, Any]:
+        """Each Wi-Fi interface: SSID, mode, channel, frequency, TX power, signal/noise, encryption type."""
+        return await run(lambda: tools.wifi_status(client))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def wifi_clients() -> dict[str, Any]:
+        """Associated Wi-Fi stations on every radio, with signal, rates, and hostname/IP from DHCP."""
+        return await run(lambda: tools.wifi_clients(client))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def firewall_config() -> dict[str, Any]:
+        """Firewall UCI config grouped as defaults, zones, forwardings, rules and redirects (port forwards)."""
+        return await run(lambda: tools.firewall_config(client))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def uci_show(config: str) -> dict[str, Any]:
+        """One UCI config as a list of sections. config: network, dhcp, firewall, system or wireless.
+        Secret options (key, password, psk ...) are shown as ***."""
+        return await run(lambda: tools.uci_show(client, config))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def system_log(lines: int = 100, contains: str | None = None) -> dict[str, Any]:
+        """The last `lines` lines of the system log (1-1000, default 100). With `contains`, only the
+        lines containing that text (case-insensitive), searched in the last 1000."""
+        return await run(lambda: tools.system_log(client, lines, contains))
+
+    return mcp
+
+
+# -- HTTP ------------------------------------------------------------------------------------
+
+
+class BearerAuth:
+    """ASGI middleware: every HTTP request needs ``Authorization: Bearer <token>``."""
+
+    def __init__(self, app: Any, token: str) -> None:
+        if not token:
+            raise ValueError("a bearer token is required")
+        self.app = app
+        self._expected = f"Bearer {token}".encode()
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            got = dict(scope.get("headers") or []).get(b"authorization", b"")
+            if not hmac.compare_digest(got, self._expected):
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 401,
+                        "headers": [(b"content-type", b"text/plain"), (b"www-authenticate", b"Bearer")],
+                    }
+                )
+                await send({"type": "http.response.body", "body": b"unauthorized\n"})
+                return
+        await self.app(scope, receive, send)
+
+
+def http_app(mcp: MCPServer, settings: Settings) -> Any:
+    hosts = [f"{settings.http_bind}:*"] if settings.http_bind not in ("0.0.0.0", "::") else []
+    hosts += ["127.0.0.1:*", "localhost:*"]
+    for h in settings.allowed_hosts:
+        hosts.append(h if ":" in h else f"{h}:*")
+    security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=[f"http://{h}" for h in hosts],
+    )
+    app = mcp.streamable_http_app(transport_security=security, host=settings.http_bind)
+    return BearerAuth(app, settings.bearer_token)
+
+
+# -- entry point -----------------------------------------------------------------------------
+
+
+def setup_logging(secrets: SecretStore, level: str) -> None:
+    handler = logging.StreamHandler(sys.stderr)  # never stdout: that is the stdio transport
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler.addFilter(ScrubFilter(secrets))
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(level)
+    # httpx logs every request URL at INFO; keep it quiet.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="openwrt-ubus-mcp", description=INSTRUCTIONS)
+    p.add_argument("--transport", choices=["stdio", "http"], help="overrides MCP_TRANSPORT")
+    p.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
+    p.add_argument("--version", action="version", version=__version__)
+    a = p.parse_args(argv)
+
+    s = Settings.from_env()
+    if a.transport:
+        s.transport = a.transport
+    if not s.password:
+        p.error("OPENWRT_PASSWORD is not set")
+    secrets = SecretStore()
+    secrets.add(s.bearer_token)
+    setup_logging(secrets, a.log_level.upper())
+
+    client = UbusClient(s.url, s.user, s.password, secrets=secrets, verify=s.verify_tls)
+    mcp = build_server(client)
+
+    if s.transport == "stdio":
+        mcp.run("stdio")
+        return 0
+    if s.transport != "http":
+        p.error(f"unknown transport {s.transport!r}")
+    if not s.bearer_token:
+        p.error("MCP_BEARER_TOKEN is required for the http transport")
+    import uvicorn
+
+    log.info("serving MCP over HTTP on %s:%d/mcp", s.http_bind, s.http_port)
+    uvicorn.run(http_app(mcp, s), host=s.http_bind, port=s.http_port, log_level="warning")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,18 @@
+# Runs the server over streamable HTTP with a bearer token.
+# Everything site-specific comes from .env (git-ignored); see example.env.
+#
+# Host networking, so MCP_HTTP_BIND can be one address of the host, e.g. its Tailscale
+# address, and nothing else. If that address isn't up yet at boot, the server exits and
+# Docker restarts it until it is.
+services:
+  openwrt-ubus-mcp:
+    build: .
+    image: openwrt-ubus-mcp:local
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    environment:
+      MCP_TRANSPORT: http
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
