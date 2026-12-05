@@ -32,12 +32,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 command -v uhttpd >/dev/null || { echo "uhttpd not found: is LuCI (uhttpd-mod-ubus) installed?" >&2; exit 1; }
 
 # --- the password, never echoed and never on the command line
+# (read -s, not stty: OpenWrt's BusyBox is built without stty)
 if [ -t 0 ]; then
-	stty -echo
-	trap 'stty echo' EXIT INT TERM
-	printf 'Password for rpcd login %s: ' "$USER_NAME" >&2; read -r PW1; echo >&2
-	printf 'Again: ' >&2; read -r PW2; echo >&2
-	stty echo; trap - EXIT INT TERM
+	printf 'Password for rpcd login %s: ' "$USER_NAME" >&2; read -rs PW1; echo >&2
+	printf 'Again: ' >&2; read -rs PW2; echo >&2
 	[ "$PW1" = "$PW2" ] || { echo "the passwords differ" >&2; exit 1; }
 else
 	read -r PW1 || true

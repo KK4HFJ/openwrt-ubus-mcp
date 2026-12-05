@@ -560,3 +560,23 @@ mutations (no duplicate removal; no password length check) each make tests fail.
   the others cover far more of the router.
 - The Registry limits `description` to 100 characters, so `server.json` carries a shorter
   version of the one-liner.
+
+---
+
+## 2026-12-05 06:55 — install.sh, first run on the router: no stty
+
+**What happened.** The first real run (`ssh -t root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/install.sh --write`)
+stopped at once with `stty: not found`. The script used `stty -echo` to hide the password as it was
+typed. **OpenWrt builds BusyBox without `stty`** (`BUSYBOX_DEFAULT_STTY` is `n`). `set -e` stopped
+the script before it changed anything, so the router was untouched.
+
+**Why the tests missed it.** They fed the password through stdin, which is not a terminal, so they
+never took the "type it at a prompt" branch, and the Pi's own BusyBox does have `stty`.
+
+**Fix.** BusyBox ash's own `read -s` turns echo off without `stty`. Two new tests run the script on a
+real pseudo-terminal, typing the password at the prompts: the password must not be echoed, a
+mismatch must be refused, and the script must not mention `stty`. Put back the old lines and a
+test fails.
+
+**What a reader would trip on:** a router isn't a full Linux box. Check which BusyBox applets
+OpenWrt actually enables before using one in a router-side script.

@@ -197,3 +197,47 @@ def test_uninstall_removes_logins_and_acl_and_lists_leftovers(router: dict) -> N
     assert "dhcp.mcp_lease_aabbcc000009" in r.stdout and "firewall.mcp_fwd_web" in r.stdout
     st = json.loads(router["state"].read_text())
     assert "mcp_lease_aabbcc000009" in st["dhcp"]  # the server's own entries are left alone
+
+
+def run_on_tty(router: dict, *args: str, typed: list[bytes]) -> tuple[int, str]:
+    """Run install.sh with a terminal as stdin, as over `ssh -t`, typing each line when prompted."""
+    import pty
+    import select
+    import time
+
+    pid, fd = pty.fork()
+    if pid == 0:  # child
+        os.execvpe(SHELL[0], [*SHELL, str(ROOT / "rpcd" / "install.sh"), *args], router["env"])
+    out, pending, deadline = b"", list(typed), time.monotonic() + 20
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.2)
+        if ready:
+            try:
+                chunk = os.read(fd, 1024)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+            if pending and out.rstrip().endswith(b":"):
+                os.write(fd, pending.pop(0))
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), out.decode(errors="replace")
+
+
+def test_install_on_a_terminal_hides_the_password_and_needs_no_stty(router: dict) -> None:
+    # OpenWrt's BusyBox has no stty, so the script must not depend on it.
+    assert "stty" not in "\n".join(
+        line for line in (ROOT / "rpcd/install.sh").read_text().splitlines() if not line.lstrip().startswith("#")
+    )
+    rc, out = run_on_tty(router, "--write", typed=[b"typed-on-a-terminal\n", b"typed-on-a-terminal\n"])
+    assert rc == 0, out
+    assert "typed-on-a-terminal" not in out  # not echoed
+    [login] = logins(router)
+    assert login["write"] == ["openwrt-ubus-mcp-write"]
+
+
+def test_install_on_a_terminal_refuses_mismatched_passwords(router: dict) -> None:
+    rc, out = run_on_tty(router, typed=[b"first-password-here\n", b"second-password-here\n"])
+    assert rc != 0 and "the passwords differ" in out
+    assert logins(router) == []
