@@ -9,9 +9,18 @@
 				"iwinfo": [ "devices", "info", "assoclist" ],
 				"luci-rpc": [ "getDHCPLeases", "getHostHints", "getNetworkDevices", "getWirelessDevices" ],
 				"log": [ "read" ],
-				"uci": [ "configs", "get" ]
+				"uci": [ "configs", "get", "changes" ]
 			},
 			"uci": [ "network", "dhcp", "firewall", "system", "wireless" ]
+		}
+	},
+	"openwrt-ubus-mcp-write": {
+		"description": "openwrt-ubus-mcp: change DHCP static leases and firewall rules/redirects (with rollback)",
+		"write": {
+			"ubus": {
+				"uci": [ "add", "set", "delete", "changes", "revert", "apply", "confirm", "rollback" ]
+			},
+			"uci": [ "dhcp", "firewall" ]
 		}
 	}
 }

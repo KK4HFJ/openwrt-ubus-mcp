@@ -1,0 +1,466 @@
+# Engineering notebook
+
+A running record of building openwrt-ubus-mcp: what was tried, the exact commands, what
+happened, and what it taught us. Times are UTC. Addresses, MACs and names are anonymized
+(`192.168.1.x`, `aa:bb:cc:…`, `example-host`); the router is a small single-band AP running
+OpenWrt 25.12.
+
+---
+
+## 2026-12-05 04:59 — Phase 1 brief: read-only, ubus only
+
+**Goal.** Let an AI assistant read a router's state (leases, Wi-Fi clients, firewall, logs)
+without giving it a shell.
+
+**Why ubus and not SSH.** An SSH key is all-or-nothing: whoever holds it is root. OpenWrt
+already has a finer tool. `rpcd` exposes ubus over HTTP at `/ubus` (it's what LuCI uses), and
+every login has an **ACL** that lists exactly which ubus objects, methods and UCI configs it
+may touch. The router enforces it, so a bug in this server can't widen its own access.
+
+The read ACL (`rpcd/acl.d/openwrt-ubus-mcp.json`) allows `system board/info`,
+`network.interface dump/status`, `iwinfo devices/info/assoclist`, a few `luci-rpc` getters,
+`log read`, and `uci get` on `network`, `dhcp`, `firewall`, `system` and `wireless`. Nothing
+else: no `file`, no `rc`, no `exec`.
+
+---
+
+## 2026-12-05 05:05 — Installing the ACL and a dedicated login
+
+**What we did.** From a machine on the LAN, as root on the router (typed by the owner; the
+assistant never sees the root password):
+
+```
+scp -O rpcd/acl.d/openwrt-ubus-mcp.json root@192.168.1.1:/usr/share/rpcd/acl.d/
+ssh root@192.168.1.1 'cat >> /etc/config/rpcd' < rpcd-mcp-stanza
+ssh root@192.168.1.1 /etc/init.d/rpcd restart
+```
+
+The stanza is `rpcd/login.example` with a real hash:
+
+```
+config login
+	option username 'mcp'
+	option password '$1$...'
+	list read 'openwrt-ubus-mcp-read'
+```
+
+**Hashing without typing the password on the router.** The plan said `uhttpd -m`, which
+means typing the password into the router's shell history. rpcd accepts any MD5-crypt
+(`$1$`) hash, so we made it on the server side instead and copied only the hash:
+
+```
+openssl passwd -1 "$OPENWRT_PASSWORD"
+```
+
+The plain password lives only in the server's git-ignored `.env`.
+
+**What a reader would trip on.** `scp` to OpenWrt fails with "subsystem request failed":
+dropbear has no SFTP server and modern `scp` uses SFTP by default. `-O` forces the old
+protocol.
+
+---
+
+## 2026-12-05 05:07 — Proving the ACL refuses
+
+**What we did.** Logged in as `mcp` over JSON-RPC and called things inside and outside the
+ACL:
+
+```
+POST /ubus {"jsonrpc":"2.0","id":1,"method":"call",
+  "params":["00000000000000000000000000000000","session","login",
+            {"username":"mcp","password":"..."}]}
+```
+
+**What happened.**
+
+```
+login:                  0 ok
+system board:           0  Example AP v5, OpenWrt 25.12.6
+file read:              {'code': -32002, 'message': 'Access denied'}
+file exec:              {'code': -32002, 'message': 'Access denied'}
+uci set:                {'code': -32002, 'message': 'Access denied'}
+rc list:                {'code': -32002, 'message': 'Access denied'}
+uci get wireless:       0   (and it contains the Wi-Fi key in plain text)
+luci-rpc getDHCPLeases: 0
+iwinfo devices:         0
+log read:               0
+```
+
+**Why it matters.** Two findings shaped the code:
+
+1. **-32002 means two things.** rpcd answers "Access denied" both when a session has
+   *expired* and when the ACL *forbids* the call. A client that "re-logs in on -32002" will
+   loop forever on a forbidden call. Ours logs in again **once**; a second -32002 is reported
+   as access denied.
+2. **`uci get wireless` returns the key.** The read ACL has to allow `wireless` (for SSIDs,
+   channels, encryption type), so redaction can't be left to the router.
+
+---
+
+## 2026-12-05 05:15 — MCP SDK 2.x surprises
+
+- `FastMCP` is gone: in `mcp` 2.x it's `mcp.server.mcpserver.MCPServer`. Importing the old
+  path raises an error that points at the migration guide.
+- A tool that raises an ordinary exception returns only `Error executing tool <name>`: the
+  message is hidden. To show a useful message ("config must be one of …") raise
+  `mcp.server.mcpserver.exceptions.ToolError`.
+- The streamable-HTTP session manager can run only once per app instance, so each HTTP test
+  builds a fresh app.
+
+---
+
+## 2026-12-05 05:20 — Two-layer redaction, and proving both layers count
+
+**Design.**
+
+1. **By name.** Any UCI option named `key`, `psk`, `password`, `sae_password`, `auth_secret`,
+   `acct_secret`, `priv_key`, `private_key` or `preshared_key` becomes `"***"`. (The plan
+   listed seven; `preshared_key` (WireGuard peers) and `acct_secret` (RADIUS accounting) were
+   added.)
+2. **By value.** Every secret value hidden by layer 1 is remembered, and right after login
+   the server reads `wireless` and `network` once to learn them up front. Then every string
+   in every tool result, and every log line, is scrubbed of those values. That catches a key
+   turning up somewhere unexpected, such as a daemon logging its passphrase.
+
+**Test.** The fake ubus includes a log line `hostapd: debug: passphrase=<the key>`.
+`system_log` must return `passphrase=***`, and the test suite checks every tool's full output
+and the captured logs for any secret.
+
+**Mutation check.** Switch each layer off and run the suite:
+
+| Mutation | Result |
+|---|---|
+| value scrubbing off | 8 tests fail |
+| name masking off | 11 tests fail |
+| tool results not cleaned at all | 7 tests fail |
+| none | 51 passed |
+
+So neither layer is dead weight: each catches leaks the other doesn't.
+
+---
+
+## 2026-12-05 05:25 — Live check against the router
+
+```
+OPENWRT_LIVE=1 python scripts/live_check.py
+```
+
+```
+secret values learned from the router: 1
+refused by the ACL, as expected: file read, file exec, uci set, rc list
+router: Example AP v5, OpenWrt 25.12.6
+interfaces: lan(up), loopback(up), wan(up)
+dhcp leases: 6 v4, 2 v6
+radios: phy0-ap0 ch 1
+wifi clients: 6
+firewall zones: lan, wan | forwardings 1, rules 9, redirects 0
+system log lines: 200
+wireless key options: ['***']
+PASS: every tool answered, no secret value in any output
+```
+
+---
+
+## 2026-12-05 05:28 — Running it as a service
+
+`compose.yaml` choices, and why:
+
+- **Host network**, so the server can bind one address of the host (a VPN address) and no
+  other. With Docker's port publishing the bind would happen on the bridge instead.
+- **Bind to the VPN address, not 0.0.0.0.** If that address isn't up yet at boot, the
+  server exits and `restart: unless-stopped` retries until it is.
+- **Bearer token** on every request, compared in constant time; a Host-header allow-list
+  against DNS rebinding.
+- **`read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`**, a non-root user in the
+  image.
+
+Checks:
+
+```
+no token:        401
+on 127.0.0.1:    connection refused (not bound there)
+tools/list:      router_info interfaces dhcp_leases wifi_status wifi_clients
+                 firewall_config uci_show system_log
+uci_show wireless → "key": "***"
+```
+
+---
+
+## 2026-12-05 05:32 — LuCI comparison
+
+The owner compared each tool's output with LuCI's pages. All matched:
+
+| Tool | LuCI page | Result |
+|---|---|---|
+| `dhcp_leases` | Status → Overview → Active DHCP Leases | 6 v4 + 2 v6, same names, IPs, MACs |
+| `wifi_clients` | Status → Overview → Associated Stations | 6 stations, same MACs; hostnames joined from DHCP |
+| `firewall_config` | Network → Firewall | zones lan, wan; one forwarding lan → wan |
+
+**Finding.** The `wan` zone's forward policy is **drop**, where a stock OpenWrt config has
+**reject**. That's this router's setting, and the tool reported it faithfully: a small example
+of an assistant noticing a config detail a person scrolling LuCI might not.
+
+**Smaller notes.**
+- The repo skeleton had put the plan and ACL at the root; they were moved to `docs/` and
+  `rpcd/` where the README says they are.
+- LuCI refuses a static-lease name with an underscore ("expecting a valid hostname"):
+  hostnames are letters, digits and hyphens only.
+- A plain LuCI **Save** only stages a change. rpcd keeps staged changes **per session**, so
+  another login (this server's) can't see them until **Save & Apply**.
+
+---
+
+## 2026-12-05 06:00 — Phase 2 design: every write can undo itself
+
+**Goal.** Let the assistant add and remove DHCP static leases, port forwards and firewall
+rules, without ever being able to lock the owner out of their own router.
+
+**The OpenWrt feature that makes it safe.** `uci apply` takes `rollback: true` and a
+`timeout`. The router commits the change and reloads the services, then waits. If nobody
+calls `uci confirm` before the timeout ends, it **restores the previous config by itself**.
+LuCI uses the same mechanism ("Save & Apply" → "Configuration changes have been rolled
+back!"). A change that cuts the network off can't be confirmed, so it undoes itself.
+
+**The flow every write tool uses:**
+
+```
+validate input (MAC, IP in the LAN subnet, ports, protocol, zone names)
+stage:    uci add / set / delete             (in this server's own session)
+preview:  uci changes  → return it, then uci revert      ← the default, confirm=false
+apply:    uci apply {"rollback": true, "timeout": 30}    ← only with confirm=true
+check:    a brand-new login + system board   (retried 3 times, 3 s apart)
+pass:     uci confirm                        (from the session that applied)
+fail:     no confirm; watch uci get until the config is back as it was
+```
+
+Choices, and why:
+
+- **Two calls, not one.** Without `confirm: true` a write tool only returns the staged
+  `uci changes` and reverts them. Clients that show tool calls to the user (Claude does) then
+  display the exact change before anything happens, and the server's instructions tell the
+  model to wait for the user's yes.
+- **The check logs in again.** Reusing the existing session would prove less: a fresh
+  `session login` shows the router still answers on this path *and* still accepts the login.
+  It must not replace the session that sends `uci confirm`: rpcd ties a pending rollback to the
+  session that applied it.
+- **Staged changes are per session in rpcd**, so the server's staging never mixes with a
+  half-finished LuCI edit. The flow still starts with `uci revert` on its configs, so a crash
+  mid-change can't leave something staged for the next call, and reverts again on any error.
+- **The server only removes what it made.** Every section it creates is a *named* UCI
+  section starting `mcp_` (`mcp_lease_aabbcc000009`, `mcp_fwd_web`, `mcp_rule_ssh_in`);
+  firewall entries also get a visible name `mcp:<name>` for LuCI. Remove tools refuse any
+  other section unless `force: true` is passed, and the preview shows what would be removed.
+- **Validation before staging**: unicast MAC, an IP inside the interface's subnet that isn't
+  the network, broadcast or router address, no duplicate MAC/IP/name for leases, no second
+  forward of the same port, ports 1–65535 or a range, known zone names, hostnames without
+  underscores (LuCI would refuse them too, see phase 1).
+
+**The router side.** A second ACL group, `openwrt-ubus-mcp-write`, allows `uci add, set,
+delete, changes, revert, apply, confirm, rollback`, and only on the `dhcp` and `firewall`
+configs. Writes to `network`, `wireless` or `system` stay refused by the router itself. A
+login without `list write 'openwrt-ubus-mcp-write'` keeps all write tools refused.
+
+---
+
+## 2026-12-05 06:20 — Phase 2 tests and the mutation check
+
+The fake ubus grew a UCI model: committed config, per-session staged changes, `apply` with a
+pending rollback, `confirm` that only works from the applying session, and a clock the tests
+drive, so a 30-second rollback runs in microseconds.
+
+105 tests in all (54 new). Then each safety rule was broken on purpose:
+
+| Mutation | Tests that fail |
+|---|---|
+| confirm even when the check fails | 2 |
+| `confirm=false` applies anyway (no preview) | 4 |
+| no revert when staging fails half-way | 0, then 1 (see below) |
+| no revert when the router refuses `apply` | 1 |
+| prefix guard off (remove anything) | 1 |
+| report "rolled back" without checking | 3 |
+| apply without the rollback timer | 7 |
+| IP not checked against the LAN subnet | 2 |
+
+**What the mutation check caught.** "No revert when staging fails" first passed every test.
+The only error test made the very first `uci add` fail, so nothing was ever staged, and the
+clean-slate `revert` at the start of the next call hid the rest. A new test stages one
+change and then fails the second step; it catches the mutation. Without the mutation check
+that gap would have shipped.
+
+---
+
+## 2026-12-05 05:55 — Installing the write ACL (and a duplicate login)
+
+**What we did.** Copied the updated ACL file, then added the write group to the `mcp` login
+with a small script piped over SSH (`ssh root@192.168.1.1 'sh -s' < script.sh`).
+
+**What happened.** The script stopped with `uci` usage errors. `uci show rpcd` explained it:
+
+```
+rpcd.@login[1].username='mcp'
+rpcd.@login[1].read='openwrt-ubus-mcp-read'
+rpcd.@login[2].username='mcp'
+rpcd.@login[2].read='openwrt-ubus-mcp-read'
+```
+
+The phase 1 `cat >> /etc/config/rpcd` had run twice, so there were two identical logins, and
+the script's lookup returned two section names at once. `set -e` stopped it before any
+`uci commit`, so nothing was half-changed. The fix:
+
+```
+ssh root@192.168.1.1 "uci delete 'rpcd.@login[2]' && uci add_list 'rpcd.@login[1].write=openwrt-ubus-mcp-write' && uci commit rpcd && /etc/init.d/rpcd restart"
+```
+
+**Checked** (staging only, reverted at once, nothing applied):
+
+| Call as `mcp` | Result |
+|---|---|
+| `uci add` on dhcp, firewall | allowed |
+| `uci add` on network, wireless, system, rpcd | refused: ubus status 6, "permission denied" |
+| `file read`, `file exec`, `rc list` | refused: JSON-RPC -32002 |
+
+Note the two different refusals: a forbidden *object/method* is -32002, a forbidden *config*
+for an allowed method is ubus status 6.
+
+**What a reader would trip on.**
+- `cat >> /etc/config/rpcd` is not idempotent; run it twice and you have two logins. Prefer
+  `uci` commands, and check with `uci show rpcd` afterwards.
+- `/etc/init.d/rpcd restart` ends **every** rpcd session, LuCI's included: whoever is logged
+  in to LuCI gets "session expired" and has to log in again. Harmless, but surprising.
+
+---
+
+## 2026-12-05 06:01 — Live test (a): a static lease that stays
+
+```
+static_lease_add(mac="aa:bb:cc:dd:ee:01", ip="192.168.1.144", name="example-node")
+```
+
+Preview (nothing applied):
+
+```json
+{"status": "preview",
+ "changes": {"dhcp": [["set", "mcp_lease_aabbccddee01", "host"],
+                      ["set", "mcp_lease_aabbccddee01", "name", "example-node"],
+                      ["set", "mcp_lease_aabbccddee01", "mac", "AA:BB:CC:DD:EE:01"],
+                      ["set", "mcp_lease_aabbccddee01", "ip", "192.168.1.144"]]},
+ "next": "Nothing has changed yet. Call again with confirm=true to apply. ..."}
+```
+
+Then with `confirm=true`:
+
+```
++  0.0s uci apply (rollback armed, 30 s)
++  0.1s check 1: router answers
++  0.1s uci confirm
+```
+
+Read back 100 s later (well past the 30 s window): the lease is there, and LuCI's Static
+Leases page shows it.
+
+**Surprise.** rpcd reports a *named* new section as `["set", name, type]`, not
+`["add", ...]` (`add` appears only for anonymous sections). The fake ubus had it wrong; it
+now matches.
+
+---
+
+## 2026-12-05 06:04–06:12 — Live test (b): the rollback proof
+
+**Goal.** Show that a change the server does not confirm is undone **by the router itself**.
+
+**What we did.** `scripts/rollback_proof.py` adds a *disabled* rule (it matches nothing while
+disabled) through the normal flow, but with the post-apply check forced to fail, so no
+`uci confirm` is ever sent. A second, independent login samples the firewall config every
+2 s.
+
+```
+OPENWRT_LIVE=1 python scripts/rollback_proof.py
+```
+
+**Run 1: the router was right, the server was wrong.**
+
+```
+06:04:13Z +  0s  rule absent
+06:04:15Z +  2s  rule PRESENT
+   ...
+06:04:41Z + 28s  rule PRESENT
+06:04:43Z + 30s  rule absent        ← the router's own timer
+result: unknown   ("gave up waiting" after 61 s)
+```
+
+The router removed the rule exactly on time, but the server never saw the config "back as
+before". Run 2, with the reason added to the timeline:
+
+```
++  2.1s differs: firewall.mcp_rule_rollback_test new
++ 61.0s gave up waiting
+```
+
+…while the independent login saw the rule gone. **The cause:** when rpcd rolls back, it
+restores the config files *and puts the reverted changes back into the applying session as
+staged changes*. From that session, `uci get` still shows the rule (as a pending change),
+though the router's real config no longer has it.
+
+**Fix.** After an unconfirmed apply, compare the config through a **fresh login**, and once
+it matches, `uci revert` the changes rpcd handed back. The fake ubus now models this rpcd
+behaviour; the old code fails 2 tests against it.
+
+**Run 3 and run 4 (with the owner watching LuCI's Traffic Rules):**
+
+```
+06:11:54Z apply with rollback (30 s), check forced to fail
+    +  0.0s uci apply (rollback armed, 30 s)
+    +  0.0s check 1: FAILED
+    +  0.0s not confirmed: waiting for the router's rollback
+    +  2.1s differs: firewall.mcp_rule_rollback_test new
+    + 31.0s config is back as before (rolled back by the router)
+    + 31.0s cleared 6 change(s) rpcd put back as staged in our session
+samples (separate watcher login):
+    06:11:54Z +  0s  rule absent
+    06:11:56Z +  2s  rule PRESENT
+    06:12:24Z + 30s  rule absent
+result: rolled_back
+uci changes (firewall): []
+```
+
+In LuCI the rule appeared in **Network → Firewall → Traffic Rules** (disabled) and was gone
+after the 30 s. Screenshot of it present: `docs/img/rollback-test-present.png`.
+
+![The disabled test rule in LuCI's Traffic Rules, before the router rolled it back](img/rollback-test-present.png)
+
+**Why it matters.** This is the whole safety story: the server can't leave a router in a
+state it didn't confirm, even if the server, the network or the check fails. The router keeps
+its own timer and undoes the change itself. And the live test found a real rpcd behaviour
+(rolled-back changes reappear as staged in the applying session) that no reading of the docs
+had suggested, and that would have made every rollback report "unknown".
+
+**What a reader would trip on.**
+- To see a staged-vs-committed difference, always read through a *separate* session.
+- LuCI doesn't refresh by itself: press F5 to see the rule appear and disappear.
+
+---
+
+## 2026-12-05 06:16 — Live test (c): a port forward, added and removed
+
+```
+port_forward_add(name="test-forward", src_dport="18080", dest_ip="192.168.1.250", dest_port="80", proto="tcp")
+```
+
+(.250 is outside the DHCP pool, so nothing uses it.)
+
+```
+06:16:47Z ADD preview: 10 settings on mcp_fwd_test_forward (target DNAT, src wan, ...)
+06:16:47Z ADD: applied      apply +0.0 s, check +0.1 s, confirm +0.1 s
+06:16:47Z present: name mcp:test-forward, wan:18080/tcp -> 192.168.1.250:80, enabled
+06:17:07Z REMOVE preview: [["remove", "mcp_fwd_test_forward"]]
+06:17:08Z REMOVE: applied   apply +0.0 s, check +0.1 s, confirm +0.1 s
+06:17:08Z firewall identical to before: True
+06:17:08Z pending: {}
+```
+
+The owner saw it appear and disappear on LuCI's **Port Forwards** tab.
+
+**Open question (for later).** The check runs 0.1 s after `apply`. rpcd reloads services in
+the background, so at that moment the check proves the router answers and the login works,
+not that the firewall reload has finished. For changes that could cut off access, a short
+settle delay before the check would be stricter. Noted, not changed yet.

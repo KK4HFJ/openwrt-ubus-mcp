@@ -257,14 +257,23 @@ async def test_system_log_lines_and_filter(client: UbusClient, fake: FakeUbus) -
 # -- through the MCP server: what a client actually receives ---------------------------
 
 
-async def test_server_lists_eight_read_only_tools(client: UbusClient) -> None:
+READ_TOOLS = ["router_info", "interfaces", "dhcp_leases", "wifi_status", "wifi_clients",
+              "firewall_config", "uci_show", "system_log", "pending_changes"]
+WRITE_TOOLS = ["static_lease_add", "static_lease_remove", "port_forward_add", "port_forward_remove",
+               "firewall_rule_add", "firewall_rule_remove"]
+
+
+async def test_server_tools_and_annotations(client: UbusClient) -> None:
     mcp = build_server(client)
-    listed = await mcp.list_tools()
-    assert sorted(t.name for t in listed) == sorted(
-        ["router_info", "interfaces", "dhcp_leases", "wifi_status", "wifi_clients",
-         "firewall_config", "uci_show", "system_log"]
-    )
-    assert all(t.annotations and t.annotations.read_only_hint for t in listed)
+    listed = {t.name: t for t in await mcp.list_tools()}
+    assert sorted(listed) == sorted(READ_TOOLS + WRITE_TOOLS)
+    for n in READ_TOOLS:
+        assert listed[n].annotations.read_only_hint, n
+    for n in WRITE_TOOLS:
+        a = listed[n].annotations
+        assert not a.read_only_hint and a.destructive_hint, n
+        assert "confirm=true" in listed[n].description, n
+        assert "confirm" in listed[n].input_schema["properties"], n
 
 
 @pytest.mark.parametrize(("name", "args"), TOOL_CALLS)

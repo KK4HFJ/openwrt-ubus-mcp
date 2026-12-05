@@ -1,9 +1,11 @@
 # Append to /etc/config/rpcd on the router (then: /etc/init.d/rpcd restart).
-# Make the hash on the router with:  uhttpd -m 'your-password'
+# Make the hash with:  uhttpd -m 'your-password'  (on the router)
+#                 or:  openssl passwd -1 'your-password'  (anywhere)
 # Never commit the real hash.
 config login
 	option username 'mcp'
 	option password '$1$REPLACE$WITH-HASH-FROM-uhttpd-m'
 	list read 'openwrt-ubus-mcp-read'
-	# Phase 2 (write tools) adds:
-	# list write 'openwrt-ubus-mcp-write'
+	# The write tools (static leases, port forwards, firewall rules) need this line.
+	# Leave it out for a read-only login: the write tools are then refused by the router.
+	list write 'openwrt-ubus-mcp-write'

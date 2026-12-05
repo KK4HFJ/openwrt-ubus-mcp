@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import inspect
 import logging
 import os
 import sys
@@ -16,17 +17,27 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import __version__, tools
+from . import __version__, tools, writes
 from .redact import ScrubFilter, SecretStore, clean
 from .ubus import UbusClient, UbusError
 
 log = logging.getLogger("openwrt_ubus_mcp")
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
+
+CONFIRM_NOTE = (
+    " Without confirm=true this only returns a preview of the UCI changes and changes nothing. "
+    "With confirm=true it applies them with the router's rollback timer, checks the router still "
+    "answers, and confirms; if the check fails, the router restores the old config by itself."
+)
 
 INSTRUCTIONS = (
-    "Reads an OpenWrt router's status and configuration through ubus (rpcd), with a "
-    "read-only login. Secrets (Wi-Fi keys, passwords) are always shown as ***."
+    "Reads an OpenWrt router's status and configuration through ubus (rpcd), and changes DHCP "
+    "static leases, port forwards and firewall rules. Secrets (Wi-Fi keys, passwords) are always "
+    "shown as ***. Every change is two steps: call without confirm to get a preview, show it to "
+    "the user, and only call again with confirm=true once they agree. Changes are applied with "
+    "rollback, so a change that cuts the router off undoes itself."
 )
 
 
@@ -63,8 +74,9 @@ class Settings:
         )
 
 
-def build_server(client: UbusClient) -> MCPServer:
+def build_server(client: UbusClient, writer: writes.Writer | None = None) -> MCPServer:
     mcp = MCPServer("openwrt-ubus-mcp", version=__version__, instructions=INSTRUCTIONS)
+    w = writer or writes.Writer(client)
 
     async def run(fn: Callable[[], Awaitable[Any]]) -> Any:
         try:
@@ -115,6 +127,63 @@ def build_server(client: UbusClient) -> MCPServer:
         """The last `lines` lines of the system log (1-1000, default 100). With `contains`, only the
         lines containing that text (case-insensitive), searched in the last 1000."""
         return await run(lambda: tools.system_log(client, lines, contains))
+
+    # -- writes ------------------------------------------------------------------------------
+
+    def write_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+        doc = " ".join(inspect.cleandoc(fn.__doc__ or "").split())
+        return mcp.tool(annotations=WRITE, description=doc + CONFIRM_NOTE)(fn)
+
+    @write_tool
+    async def static_lease_add(mac: str, ip: str, name: str, confirm: bool = False) -> dict[str, Any]:
+        """Reserve an IPv4 address for a device (a DHCP static lease). mac: aa:bb:cc:dd:ee:ff;
+        ip: a free address in the LAN; name: a hostname (letters, digits, hyphens)."""
+        return await run(lambda: writes.static_lease_add(w, mac, ip, name, confirm))
+
+    @write_tool
+    async def static_lease_remove(section: str | None = None, mac: str | None = None,
+                                  force: bool = False, confirm: bool = False) -> dict[str, Any]:
+        """Remove a static lease, by section id (see uci_show dhcp) or by MAC. Only leases this server
+        created are removed unless force=true."""
+        return await run(lambda: writes.static_lease_remove(w, section, mac, force, confirm))
+
+    @write_tool
+    async def port_forward_add(name: str, src_dport: str, dest_ip: str, dest_port: str | None = None,
+                               proto: str = "tcp udp", src: str = "wan", dest: str = "lan",
+                               enabled: bool = True, confirm: bool = False) -> dict[str, Any]:
+        """Forward a port (or range like 8000-8010) from the src zone (default wan) to a LAN host.
+        proto: tcp, udp or "tcp udp". dest_port defaults to src_dport."""
+        return await run(lambda: writes.port_forward_add(w, name, src_dport, dest_ip, dest_port, proto, src,
+                                                         dest, enabled, confirm))
+
+    @write_tool
+    async def port_forward_remove(section: str | None = None, name: str | None = None,
+                                  force: bool = False, confirm: bool = False) -> dict[str, Any]:
+        """Remove a port forward, by section id or name. Only ones this server created unless force=true."""
+        return await run(lambda: writes.port_forward_remove(w, section, name, force, confirm))
+
+    @write_tool
+    async def firewall_rule_add(name: str, src: str, target: str = "ACCEPT", proto: str = "tcp udp",
+                                dest: str | None = None, dest_port: str | None = None,
+                                src_ip: str | None = None, dest_ip: str | None = None,
+                                family: str = "any", enabled: bool = True,
+                                confirm: bool = False) -> dict[str, Any]:
+        """Add a traffic rule. src/dest: zone names or "*" (dest omitted = traffic to the router
+        itself). target: ACCEPT, REJECT or DROP. proto: tcp, udp, "tcp udp", icmp or all.
+        family: ipv4, ipv6 or any."""
+        return await run(lambda: writes.firewall_rule_add(w, name, src, target, proto, dest, dest_port,
+                                                          src_ip, dest_ip, family, enabled, confirm))
+
+    @write_tool
+    async def firewall_rule_remove(section: str | None = None, name: str | None = None,
+                                   force: bool = False, confirm: bool = False) -> dict[str, Any]:
+        """Remove a firewall rule, by section id or name. Only ones this server created unless force=true."""
+        return await run(lambda: writes.firewall_rule_remove(w, section, name, force, confirm))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def pending_changes() -> dict[str, Any]:
+        """UCI changes this server has staged but not applied (normally none: every tool cleans up)."""
+        return await run(lambda: writes.pending_changes(w))
 
     return mcp
 

@@ -167,3 +167,48 @@ class UbusClient:
                     log.debug("ubus: access denied, logging in again")
                     await self._login_locked()
             return await self._rpc(self._session or NULL_SESSION, obj, method, args)
+
+    # -- used by the write flow ------------------------------------------------------------
+
+    async def session_id(self) -> str:
+        """The current session, logging in (or in again, if it expired) first."""
+        if self._session is None:
+            await self.login()
+        else:
+            # Cheap call to find out whether the session is still alive.
+            await self.call("uci", "changes", {"config": "dhcp"})
+        assert self._session is not None
+        return self._session
+
+    async def call_in(self, session: str, obj: str, method: str, args: dict[str, Any] | None = None) -> Any:
+        """Call within one given session, with no re-login. Staged UCI changes and a pending
+        rollback belong to the session that made them, so the write flow must stay in one."""
+        log.debug("ubus: call %s %s (fixed session)", obj, method)
+        return await self._rpc(session, obj, method, args or {})
+
+    async def fresh_session(self) -> str:
+        """A new, separate session (the client's own session is left as it is)."""
+        data = await self._rpc(
+            NULL_SESSION, "session", "login", {"username": self.username, "password": self._password}
+        )
+        sid = data.get("ubus_rpc_session") if isinstance(data, dict) else None
+        if not sid:
+            raise UbusLoginFailed("login gave no session")
+        return sid
+
+    async def fresh_check(self) -> bool:
+        """Can a brand-new login still reach the router and read ``system board``?
+
+        Used after ``uci apply``: it proves the router still answers on this path *and* still
+        accepts our login, without touching the session that has to send ``uci confirm``."""
+        try:
+            data = await self._rpc(
+                NULL_SESSION, "session", "login", {"username": self.username, "password": self._password}
+            )
+            sid = data.get("ubus_rpc_session") if isinstance(data, dict) else None
+            if not sid:
+                return False
+            board = await self._rpc(sid, "system", "board", {})
+            return isinstance(board, dict) and bool(board)
+        except UbusError:
+            return False

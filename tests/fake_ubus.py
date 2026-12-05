@@ -33,6 +33,11 @@ READ_ACL = {
 }
 UCI_READ = {"network", "dhcp", "firewall", "system", "wireless"}
 
+# The write group: uci write methods, on dhcp and firewall only.
+WRITE_METHODS = {"add", "set", "delete", "changes", "revert", "apply", "confirm", "rollback"}
+UCI_WRITE = {"dhcp", "firewall"}
+FULL_ACL = {**READ_ACL, "uci": READ_ACL["uci"] | WRITE_METHODS}
+
 
 def _sec(sname: str, typ: str, idx: int, /, *, anon: bool = False, **opts: Any) -> dict[str, Any]:
     return {".anonymous": anon, ".type": typ, ".name": sname, ".index": idx, **opts}
@@ -131,9 +136,20 @@ REPLIES: dict[tuple[str, str], Any] = {
 
 
 class FakeUbus:
-    def __init__(self, acl: dict[str, set[str]] | None = None, uci_read: set[str] | None = None) -> None:
-        self.acl = READ_ACL if acl is None else acl
+    def __init__(self, acl: dict[str, set[str]] | None = None, uci_read: set[str] | None = None,
+                 uci_write: set[str] | None = None) -> None:
+        self.acl = FULL_ACL if acl is None else acl
         self.uci_read = UCI_READ if uci_read is None else uci_read
+        self.uci_write = UCI_WRITE if uci_write is None else uci_write
+        # The router's saved config, and each session's staged changes (rpcd keeps them per session).
+        self.committed: dict[str, dict[str, Any]] = copy.deepcopy(UCI)
+        self.staged: dict[str, list[tuple[Any, ...]]] = {}
+        # A pending rollback: {"sid", "deadline", "snapshot"}. The clock is driven by the tests.
+        self.now = 0.0
+        self.pending: dict[str, Any] | None = None
+        self.rollbacks_fired = 0
+        self.fail: set[tuple[str, str]] = set()  # (obj, method) to fail with ubus status 9
+        self._anon = itertools.count(0x100)
         self.sessions: set[str] = set()
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.logins = 0
@@ -143,6 +159,116 @@ class FakeUbus:
     # Test hooks.
     def expire_all(self) -> None:
         self.sessions.clear()
+
+    async def sleep(self, seconds: float) -> None:
+        """Stand-in for asyncio.sleep: moves the fake clock instead of waiting."""
+        self.now += seconds
+        self._tick()
+
+    def clock(self) -> float:
+        return self.now
+
+    def _tick(self) -> None:
+        if self.pending and self.now >= self.pending["deadline"]:
+            self._roll_back()
+            self.rollbacks_fired += 1
+
+    def _roll_back(self) -> None:
+        # Like rpcd: restore the saved config, and put the reverted changes back into the
+        # applying session as *staged* changes (seen live on OpenWrt 25.12, 5 Dec 2026).
+        assert self.pending is not None
+        self.committed.update(self.pending["snapshot"])
+        self.staged.setdefault(self.pending["sid"], []).extend(self.pending["ops"])
+        self.pending = None
+
+    # -- UCI model ------------------------------------------------------------------------
+
+    def view(self, sid: str, config: str) -> dict[str, Any]:
+        values = copy.deepcopy(self.committed.get(config, {}))
+        for op in self.staged.get(sid, []):
+            if op[1] != config:
+                continue
+            kind, _, section = op[:3]
+            if kind == "add":
+                typ, opts = op[3], op[4]
+                values[section] = {".anonymous": section.startswith("cfg"), ".type": typ, ".name": section,
+                                   ".index": len(values), **opts}
+            elif kind == "set":
+                values.setdefault(section, {}).update(op[3])
+            elif kind == "remove":
+                values.pop(section, None)
+        return values
+
+    def _changes(self, sid: str, config: str) -> list[list[Any]]:
+        out: list[list[Any]] = []
+        for op in self.staged.get(sid, []):
+            if op[1] != config:
+                continue
+            if op[0] == "add":
+                # rpcd reports a *named* new section as "set <name> <type>"; "add" only for anonymous.
+                out.append(["add" if op[2].startswith("cfg") else "set", op[2], op[3]])
+                out += [["set", op[2], k, v] for k, v in op[4].items()]
+            elif op[0] == "set":
+                out += [["set", op[2], k, v] for k, v in op[3].items()]
+            else:
+                out.append(["remove", op[2]])
+        return out
+
+    def _uci_write(self, rid: Any, sid: str, method: str, args: dict[str, Any]) -> httpx.Response:
+        denied = {"code": -32002, "message": "Access denied"}
+        config = args.get("config")
+        if method in ("add", "set", "delete", "revert") and config not in self.uci_write:
+            return self._reply(rid, error=denied)
+        if method == "changes":
+            if config not in self.uci_read:
+                return self._reply(rid, error=denied)
+            return self._reply(rid, [0, {"changes": self._changes(sid, config)}])
+        ops = self.staged.setdefault(sid, [])
+        if method == "add":
+            section = args.get("name") or f"cfg{next(self._anon):06x}"
+            if section in self.view(sid, config):
+                return self._reply(rid, [2])
+            ops.append(("add", config, section, args["type"], dict(args.get("values", {}))))
+            return self._reply(rid, [0, {"section": section}])
+        if method == "set":
+            if args["section"] not in self.view(sid, config):
+                return self._reply(rid, [4])
+            ops.append(("set", config, args["section"], dict(args.get("values", {}))))
+            return self._reply(rid, [0])
+        if method == "delete":
+            if args["section"] not in self.view(sid, config):
+                return self._reply(rid, [4])
+            ops.append(("remove", config, args["section"]))
+            return self._reply(rid, [0])
+        if method == "revert":
+            self.staged[sid] = [op for op in ops if op[1] != config]
+            return self._reply(rid, [0])
+        if method == "apply":
+            if self.pending:
+                return self._reply(rid, [9])  # a rollback is already pending
+            configs = {op[1] for op in ops}
+            applied_ops = list(ops)
+            snapshot = {c: copy.deepcopy(self.committed.get(c, {})) for c in configs}
+            for c in configs:
+                self.committed[c] = self.view(sid, c)
+            self.staged[sid] = []
+            if args.get("rollback"):
+                self.pending = {"sid": sid, "deadline": self.now + int(args.get("timeout", 30)),
+                                "snapshot": snapshot, "ops": applied_ops}
+            return self._reply(rid, [0])
+        if method == "confirm":
+            if not self.pending:
+                return self._reply(rid, [5])
+            if self.pending["sid"] != sid:
+                return self._reply(rid, [6])
+            self.pending = None
+            return self._reply(rid, [0])
+        if method == "rollback":
+            if not self.pending or self.pending["sid"] != sid:
+                return self._reply(rid, [5])
+            self._roll_back()
+            return self._reply(rid, [0])
+        return self._reply(rid, [3])
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._handle)
@@ -171,17 +297,22 @@ class FakeUbus:
                 return self._reply(rid, [0, {"ubus_rpc_session": sid, "timeout": 300, "expires": 300}])
             return self._reply(rid, [6])
 
+        self._tick()
         if session not in self.sessions:
             return self._reply(rid, error=denied)
         if method not in self.acl.get(obj, set()):
             return self._reply(rid, error=denied)
+        if (obj, method) in self.fail:
+            return self._reply(rid, [9])
         if obj == "uci" and method == "get":
             config = args.get("config")
             if config not in self.uci_read:
                 return self._reply(rid, error=denied)
-            if config not in UCI:
+            if config not in self.committed:
                 return self._reply(rid, [4])
-            return self._reply(rid, [0, {"values": copy.deepcopy(UCI[config])}])
+            return self._reply(rid, [0, {"values": self.view(session, config)}])
+        if obj == "uci" and method in WRITE_METHODS:
+            return self._uci_write(rid, session, method, args)
         if obj == "iwinfo" and method in ("info", "assoclist") and args.get("device") != "phy0-ap0":
             return self._reply(rid, [4])
         if obj == "log" and method == "read":
