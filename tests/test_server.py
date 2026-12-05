@@ -441,3 +441,11 @@ async def test_http_checks_host_header(client: UbusClient, http_settings: Settin
     assert ok.status_code == 200
     bad = await _post(client, http_settings, auth, host="evil.example:8765")
     assert bad.status_code in (403, 421)
+
+
+async def test_router_without_wifi(client: UbusClient, fake: FakeUbus) -> None:
+    # OpenWrt 24.10 in a VM (no radio) has no "wireless" config at all: uci get answers "not found".
+    del fake.committed["wireless"]
+    r = await tools.uci_show(client, "wireless")
+    assert r["sections"] == [] and "no wireless config" in r["note"]
+    assert (await tools.uci_show(client, "network"))["sections"]  # login and the rest still work

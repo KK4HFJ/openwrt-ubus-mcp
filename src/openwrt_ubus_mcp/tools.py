@@ -130,7 +130,14 @@ async def firewall_config(c: UbusClient) -> dict[str, Any]:
 async def uci_show(c: UbusClient, config: str) -> dict[str, Any]:
     if config not in UCI_CONFIGS:
         raise ValueError(f"config must be one of: {', '.join(UCI_CONFIGS)}")
-    return {"config": config, "sections": _sections(await _uci_get(c, config))}
+    try:
+        values = await _uci_get(c, config)
+    except UbusError as e:
+        if e.code != 4:
+            raise
+        # e.g. no "wireless" config on a router without Wi-Fi: that's an empty answer, not an error
+        return {"config": config, "sections": [], "note": f"this router has no {config} config"}
+    return {"config": config, "sections": _sections(values)}
 
 
 async def system_log(c: UbusClient, lines: int = 100, contains: str | None = None) -> dict[str, Any]:

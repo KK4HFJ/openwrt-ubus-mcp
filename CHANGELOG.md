@@ -15,4 +15,6 @@ First release.
   read-only unless `--write`) with `rpcd/uninstall.sh`.
 - Secret redaction by option name and by value, in tool output and logs.
 - stdio and streamable HTTP with a bearer token; Docker image with a read-only filesystem.
-- Tested live on OpenWrt 25.12.6.
+- Tested live on OpenWrt 25.12.6 (a real router) and 24.10.8 (a KVM virtual machine).
+- `uci_show` answers with no sections, not an error, for a config the router doesn't have
+  (e.g. `wireless` on a router without Wi-Fi).

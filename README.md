@@ -189,8 +189,8 @@ suit you better.
 
 | OpenWrt | Result |
 |---|---|
-| 25.12.6 | Tested live: every read tool; adding and removing a lease, a port forward and a rule; and the forced rollback (4 runs). |
-| 24.10.x | **Not tested yet.** rpcd and UCI's apply/rollback are much older than 24.10, so it is expected to work, but that hasn't been verified. |
+| 25.12.6 | Tested live on a real router: `install.sh`, every read tool, adding and removing a lease, a port forward and a rule, and the forced rollback (4 runs). |
+| 24.10.8 | Tested in a KVM virtual machine (the official armsr-armv8 image, no Wi-Fi): `install.sh` (twice, with one login left), every read tool, adding and removing a lease, and the forced rollback. rpcd behaves the same as on 25.12. |
 
 Reports for other versions are welcome as issues.
 

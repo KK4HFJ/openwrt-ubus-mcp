@@ -51,8 +51,14 @@ async def main() -> int:
     # The reference: secret values straight from the router, never printed.
     reference = SecretStore()
     async with UbusClient(s.url, s.user, s.password, verify=s.verify_tls) as raw:
+        has_wifi = True
         for config in ("wireless", "network"):
-            redact(await raw.call("uci", "get", {"config": config}), reference)
+            try:
+                redact(await raw.call("uci", "get", {"config": config}), reference)
+            except UbusError as e:
+                if not (config == "wireless" and e.code == 4):
+                    raise
+                has_wifi = False  # a router without Wi-Fi (e.g. a VM) has no wireless config
         refused = []
         for obj, method, args in [
             ("file", "read", {"path": "/etc/passwd"}),
@@ -119,8 +125,10 @@ async def main() -> int:
     wl = out[("uci_show", json.dumps({"config": "wireless"}))]["sections"]
     keys = [s["options"]["key"] for s in wl if "key" in s["options"]]
     print(f"wireless key options: {keys}")
-    if not keys or any(k != MASK for k in keys):
+    if has_wifi and (not keys or any(k != MASK for k in keys)):
         raise SystemExit("FAIL: wireless key not shown as ***")
+    if not has_wifi:
+        print("no wireless config on this router: the Wi-Fi key check was skipped")
     print("PASS: every tool answered, no secret value in any output")
     return 0
 

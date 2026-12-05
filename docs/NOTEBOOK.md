@@ -617,3 +617,42 @@ PASS: every tool answered, no secret value in any output
 
 A write preview (a lease for a made-up MAC, not confirmed) staged the expected four changes and
 left nothing pending.
+
+---
+
+## 2026-12-05 07:07 — OpenWrt 24.10.8 in a virtual machine
+
+**Goal.** chat asked for a 24.10 test, in particular whether rpcd also puts rolled-back changes back
+into the applying session there.
+
+**Setup.** The official `openwrt-24.10.8-armsr-armv8-generic-ext4-combined-efi.img.gz`, checked
+against OpenWrt's `sha256sums`, booted with KVM on the Pi 5 (an arm64 host runs the arm64 image at
+full speed):
+
+```
+qemu-system-aarch64 -M virt -accel kvm -cpu host -smp 2 -m 256 \
+  -drive if=pflash,format=raw,readonly=on,file=code.fd -drive if=pflash,format=raw,file=vars.fd \
+  -drive file=owrt.img,format=raw,if=virtio \
+  -netdev user,id=n0,net=192.168.1.0/24,host=192.168.1.2,dhcpstart=192.168.1.100,hostfwd=tcp:127.0.0.1:18080-192.168.1.1:80,hostfwd=tcp:127.0.0.1:12222-192.168.1.1:22 \
+  -device virtio-net-pci,netdev=n0 -display none -monitor none -serial file:console.log
+```
+
+(`code.fd` and `vars.fd` are copies of the AAVMF UEFI firmware, padded to 64 MB.) QEMU's user-mode
+network is given the router's own subnet, so the VM keeps its default 192.168.1.1, and only two
+ports are forwarded, both on the host's loopback. A fresh OpenWrt has no root password, so SSH works
+straight away.
+
+**Results.**
+- `install.sh --write`, first with the password on stdin ("added"), then typed on a terminal over
+  `ssh -tt` ("updated", password not echoed): exactly one `mcp` login. 24.10's BusyBox has no `stty`
+  either.
+- Live check: PASS, with the same five ACL refusals as on 25.12.
+- A lease added and removed, both confirmed in 5.0 s, dhcp identical to before.
+- The forced rollback: the rule was present from +2 s and gone at +30 s. **rpcd put the six
+  rolled-back changes back into the applying session, exactly as on 25.12**, and the server cleared
+  them.
+
+**Found:** the VM has no Wi-Fi, so there is **no `wireless` config at all**, and `uci get wireless`
+answers "not found" (ubus status 4). The server already skipped it when learning secrets, but
+`uci_show wireless` returned an error. Now it returns no sections and a note, with a test. The live
+check skips the Wi-Fi key check on such a router.
