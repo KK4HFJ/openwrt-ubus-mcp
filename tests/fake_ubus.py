@@ -47,17 +47,34 @@ UCI: dict[str, dict[str, Any]] = {
     "wireless": {
         "radio0": _sec("radio0", "wifi-device", 0, type="mac80211", band="2g", channel="1", htmode="HT20"),
         "default_radio0": _sec(
-            "default_radio0", "wifi-iface", 1, device="radio0", network="lan", mode="ap",
-            ssid="ExampleLab", encryption="psk2", key=WIFI_KEY,
+            "default_radio0",
+            "wifi-iface",
+            1,
+            device="radio0",
+            network="lan",
+            mode="ap",
+            ssid="ExampleLab",
+            encryption="psk2",
+            key=WIFI_KEY,
         ),
         "guest": _sec(
-            "guest", "wifi-iface", 2, device="radio0", network="guest", mode="ap",
-            ssid="ExampleGuest", encryption="sae", sae_password=GUEST_SAE, disabled="1",
+            "guest",
+            "wifi-iface",
+            2,
+            device="radio0",
+            network="guest",
+            mode="ap",
+            ssid="ExampleGuest",
+            encryption="sae",
+            sae_password=GUEST_SAE,
+            disabled="1",
         ),
     },
     "network": {
         "loopback": _sec("loopback", "interface", 0, device="lo", proto="static", ipaddr="127.0.0.1"),
-        "lan": _sec("lan", "interface", 1, device="br-lan", proto="static", ipaddr="192.168.1.1", netmask="255.255.255.0"),
+        "lan": _sec(
+            "lan", "interface", 1, device="br-lan", proto="static", ipaddr="192.168.1.1", netmask="255.255.255.0"
+        ),
         "wan": _sec("wan", "interface", 2, device="eth0", proto="dhcp"),
         "wg0": _sec("wg0", "interface", 3, proto="wireguard", private_key=WG_PRIVATE, addresses=["10.9.0.1/24"]),
     },
@@ -67,11 +84,54 @@ UCI: dict[str, dict[str, Any]] = {
     },
     "firewall": {
         "cfg01": _sec("cfg01", "defaults", 0, anon=True, input="REJECT", output="ACCEPT", forward="REJECT"),
-        "cfg02": _sec("cfg02", "zone", 1, anon=True, name="lan", network=["lan"], input="ACCEPT", output="ACCEPT", forward="ACCEPT"),
-        "cfg03": _sec("cfg03", "zone", 2, anon=True, name="wan", network=["wan", "wan6"], input="REJECT", output="ACCEPT", forward="REJECT", masq="1"),
+        "cfg02": _sec(
+            "cfg02",
+            "zone",
+            1,
+            anon=True,
+            name="lan",
+            network=["lan"],
+            input="ACCEPT",
+            output="ACCEPT",
+            forward="ACCEPT",
+        ),
+        "cfg03": _sec(
+            "cfg03",
+            "zone",
+            2,
+            anon=True,
+            name="wan",
+            network=["wan", "wan6"],
+            input="REJECT",
+            output="ACCEPT",
+            forward="REJECT",
+            masq="1",
+        ),
         "cfg04": _sec("cfg04", "forwarding", 3, anon=True, src="lan", dest="wan"),
-        "cfg05": _sec("cfg05", "rule", 4, anon=True, name="Allow-DHCP-Renew", src="wan", proto="udp", dest_port="68", target="ACCEPT"),
-        "cfg06": _sec("cfg06", "redirect", 5, anon=True, name="mqtt-tls", src="wan", src_dport="8883", dest="lan", dest_ip="192.168.1.20", dest_port="8883", target="DNAT"),
+        "cfg05": _sec(
+            "cfg05",
+            "rule",
+            4,
+            anon=True,
+            name="Allow-DHCP-Renew",
+            src="wan",
+            proto="udp",
+            dest_port="68",
+            target="ACCEPT",
+        ),
+        "cfg06": _sec(
+            "cfg06",
+            "redirect",
+            5,
+            anon=True,
+            name="mqtt-tls",
+            src="wan",
+            src_dport="8883",
+            dest="lan",
+            dest_ip="192.168.1.20",
+            dest_port="8883",
+            target="DNAT",
+        ),
     },
     "system": {
         "cfg01": _sec("cfg01", "system", 0, anon=True, hostname="OpenWrt", timezone="UTC"),
@@ -80,24 +140,43 @@ UCI: dict[str, dict[str, Any]] = {
 
 REPLIES: dict[tuple[str, str], Any] = {
     ("system", "board"): {
-        "kernel": "6.12.0", "hostname": "OpenWrt", "model": "Example AP v1", "board_name": "example,ap-v1",
+        "kernel": "6.12.0",
+        "hostname": "OpenWrt",
+        "model": "Example AP v1",
+        "board_name": "example,ap-v1",
         "release": {"distribution": "OpenWrt", "version": "25.12.6", "target": "ath79/generic"},
     },
     ("system", "info"): {
-        "localtime": 1796447000, "uptime": 86400, "load": [1000, 2000, 3000],
+        "localtime": 1796447000,
+        "uptime": 86400,
+        "load": [1000, 2000, 3000],
         "memory": {"total": 61000000, "free": 20000000, "available": 30000000},
     },
     ("network.interface", "dump"): {
         "interface": [
             {
-                "interface": "lan", "up": True, "proto": "static", "device": "br-lan", "l3_device": "br-lan",
-                "uptime": 86000, "ipv4-address": [{"address": "192.168.1.1", "mask": 24}],
-                "ipv6-address": [], "ipv6-prefix-assignment": [], "route": [], "dns-server": [],
+                "interface": "lan",
+                "up": True,
+                "proto": "static",
+                "device": "br-lan",
+                "l3_device": "br-lan",
+                "uptime": 86000,
+                "ipv4-address": [{"address": "192.168.1.1", "mask": 24}],
+                "ipv6-address": [],
+                "ipv6-prefix-assignment": [],
+                "route": [],
+                "dns-server": [],
             },
             {
-                "interface": "wan", "up": True, "proto": "dhcp", "device": "eth0", "l3_device": "eth0",
-                "uptime": 86000, "ipv4-address": [{"address": "203.0.113.10", "mask": 24}],
-                "ipv6-address": [], "route": [{"target": "0.0.0.0", "mask": 0, "nexthop": "203.0.113.1"}],
+                "interface": "wan",
+                "up": True,
+                "proto": "dhcp",
+                "device": "eth0",
+                "l3_device": "eth0",
+                "uptime": 86000,
+                "ipv4-address": [{"address": "203.0.113.10", "mask": 24}],
+                "ipv6-address": [],
+                "route": [{"target": "0.0.0.0", "mask": 0, "nexthop": "203.0.113.1"}],
                 "dns-server": ["203.0.113.53"],
             },
         ]
@@ -111,16 +190,39 @@ REPLIES: dict[tuple[str, str], Any] = {
     },
     ("iwinfo", "devices"): {"devices": ["phy0-ap0"]},
     ("iwinfo", "info"): {
-        "phy": "phy0", "ssid": "ExampleLab", "bssid": "AA:BB:CC:FF:FF:01", "mode": "Master", "channel": 1,
-        "frequency": 2412, "txpower": 20, "signal": -40, "noise": -95, "quality": 70, "quality_max": 70,
+        "phy": "phy0",
+        "ssid": "ExampleLab",
+        "bssid": "AA:BB:CC:FF:FF:01",
+        "mode": "Master",
+        "channel": 1,
+        "frequency": 2412,
+        "txpower": 20,
+        "signal": -40,
+        "noise": -95,
+        "quality": 70,
+        "quality_max": 70,
         "encryption": {"enabled": True, "wpa": [2], "authentication": ["psk"], "ciphers": ["ccmp"]},
     },
     ("iwinfo", "assoclist"): {
         "results": [
-            {"mac": "AA:BB:CC:00:00:01", "signal": -55, "noise": -95, "inactive": 120, "connected_time": 3600,
-             "rx": {"rate": 72200}, "tx": {"rate": 65000}},
-            {"mac": "AA:BB:CC:00:00:03", "signal": -70, "noise": -95, "inactive": 900, "connected_time": 60,
-             "rx": {"rate": 0}, "tx": {"rate": 1000}},
+            {
+                "mac": "AA:BB:CC:00:00:01",
+                "signal": -55,
+                "noise": -95,
+                "inactive": 120,
+                "connected_time": 3600,
+                "rx": {"rate": 72200},
+                "tx": {"rate": 65000},
+            },
+            {
+                "mac": "AA:BB:CC:00:00:03",
+                "signal": -70,
+                "noise": -95,
+                "inactive": 900,
+                "connected_time": 60,
+                "rx": {"rate": 0},
+                "tx": {"rate": 1000},
+            },
         ]
     },
     ("log", "read"): {
@@ -128,16 +230,32 @@ REPLIES: dict[tuple[str, str], Any] = {
             {"msg": "kernel: boot", "id": 1, "priority": 6, "source": 0, "time": 1796400000000},
             {"msg": "hostapd: phy0-ap0: AP-ENABLED", "id": 2, "priority": 6, "source": 1, "time": 1796400001000},
             # A badly behaved daemon that logs the passphrase: the scrubber must catch it.
-            {"msg": f"hostapd: debug: passphrase={WIFI_KEY}", "id": 3, "priority": 7, "source": 1, "time": 1796400002000},
-            {"msg": "dnsmasq-dhcp: DHCPACK(br-lan) 192.168.1.50 aa:bb:cc:00:00:01 probe", "id": 4, "priority": 6, "source": 1, "time": 1796400003000},
+            {
+                "msg": f"hostapd: debug: passphrase={WIFI_KEY}",
+                "id": 3,
+                "priority": 7,
+                "source": 1,
+                "time": 1796400002000,
+            },
+            {
+                "msg": "dnsmasq-dhcp: DHCPACK(br-lan) 192.168.1.50 aa:bb:cc:00:00:01 probe",
+                "id": 4,
+                "priority": 6,
+                "source": 1,
+                "time": 1796400003000,
+            },
         ]
     },
 }
 
 
 class FakeUbus:
-    def __init__(self, acl: dict[str, set[str]] | None = None, uci_read: set[str] | None = None,
-                 uci_write: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        acl: dict[str, set[str]] | None = None,
+        uci_read: set[str] | None = None,
+        uci_write: set[str] | None = None,
+    ) -> None:
         self.acl = FULL_ACL if acl is None else acl
         self.uci_read = UCI_READ if uci_read is None else uci_read
         self.uci_write = UCI_WRITE if uci_write is None else uci_write
@@ -191,8 +309,13 @@ class FakeUbus:
             kind, _, section = op[:3]
             if kind == "add":
                 typ, opts = op[3], op[4]
-                values[section] = {".anonymous": section.startswith("cfg"), ".type": typ, ".name": section,
-                                   ".index": len(values), **opts}
+                values[section] = {
+                    ".anonymous": section.startswith("cfg"),
+                    ".type": typ,
+                    ".name": section,
+                    ".index": len(values),
+                    **opts,
+                }
             elif kind == "set":
                 values.setdefault(section, {}).update(op[3])
             elif kind == "remove":
@@ -253,8 +376,12 @@ class FakeUbus:
                 self.committed[c] = self.view(sid, c)
             self.staged[sid] = []
             if args.get("rollback"):
-                self.pending = {"sid": sid, "deadline": self.now + int(args.get("timeout", 30)),
-                                "snapshot": snapshot, "ops": applied_ops}
+                self.pending = {
+                    "sid": sid,
+                    "deadline": self.now + int(args.get("timeout", 30)),
+                    "snapshot": snapshot,
+                    "ops": applied_ops,
+                }
             return self._reply(rid, [0])
         if method == "confirm":
             if not self.pending:
@@ -317,7 +444,7 @@ class FakeUbus:
             return self._reply(rid, [4])
         if obj == "log" and method == "read":
             data = copy.deepcopy(REPLIES[("log", "read")])
-            data["log"] = data["log"][-int(args.get("lines", 100)):]
+            data["log"] = data["log"][-int(args.get("lines", 100)) :]
             return self._reply(rid, [0, data])
         if (obj, method) in REPLIES:
             return self._reply(rid, [0, copy.deepcopy(REPLIES[(obj, method)])])

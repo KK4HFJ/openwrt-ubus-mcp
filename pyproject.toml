@@ -1,25 +1,41 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "openwrt-ubus-mcp"
 dynamic = ["version"]
-description = "MCP server for OpenWrt routers over ubus (rpcd JSON-RPC): no SSH, router-enforced ACL, secrets redacted"
+description = "MCP server for OpenWrt over ubus: no SSH, router-enforced ACL, and changes that roll back on their own if they break access."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Steve Spence (KK4HFJ)" }]
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.3,<3",
     "httpx>=0.27",
     "uvicorn>=0.30",
 ]
-keywords = ["openwrt", "ubus", "rpcd", "mcp", "router"]
+keywords = ["openwrt", "ubus", "rpcd", "uci", "luci", "mcp", "model-context-protocol", "router", "firewall", "claude"]
 classifiers = [
-    "Programming Language :: Python :: 3",
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
     "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: System :: Networking",
+    "Topic :: System :: Networking :: Firewalls",
+    "Topic :: System :: Systems Administration",
 ]
+
+[project.urls]
+Homepage = "https://github.com/KK4HFJ/openwrt-ubus-mcp"
+Issues = "https://github.com/KK4HFJ/openwrt-ubus-mcp/issues"
+Changelog = "https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/CHANGELOG.md"
+Notebook = "https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md"
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.23", "asgi-lifespan>=2"]
@@ -37,3 +53,14 @@ where = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+# one-shot scripts read .env once at start-up, before any concurrent work
+"scripts/*" = ["ASYNC240"]

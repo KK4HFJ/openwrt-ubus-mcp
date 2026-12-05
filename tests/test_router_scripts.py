@@ -1,0 +1,199 @@
+"""rpcd/install.sh and uninstall.sh, run under BusyBox ash (as on the router) with a stand-in uci.
+
+The stand-in keeps UCI state in a JSON file and implements the subset the scripts use: show (with -X),
+add, set, delete, add_list and commit. Running install twice must leave exactly one login.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SHELL = ["busybox", "ash"] if shutil.which("busybox") else ["sh"]
+
+FAKE_UCI = r"""#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["FAKE_UCI_STATE"]
+st = json.load(open(path))
+args = [a for a in sys.argv[1:] if a not in ("-q", "-X")]
+cmd, rest = args[0], args[1:]
+
+def save():
+    json.dump(st, open(path, "w"))
+
+def split(ref):
+    cfg, _, tail = ref.partition(".")
+    sec, _, opt = tail.partition(".")
+    return cfg, sec, opt
+
+if cmd == "show":
+    for cfg in ([rest[0]] if rest else list(st)):
+        for name, sec in st.get(cfg, {}).items():
+            print(f"{cfg}.{name}={sec['.type']}")
+            for k, v in sec.items():
+                if k == ".type":
+                    continue
+                val = " ".join(f"'{x}'" for x in v) if isinstance(v, list) else f"'{v}'"
+                print(f"{cfg}.{name}.{k}={val}")
+elif cmd == "add":
+    cfg, typ = rest
+    n = st.setdefault("_n", 0) + 1
+    st["_n"] = n
+    name = f"cfg{n:02x}abcd"
+    st.setdefault(cfg, {})[name] = {".type": typ}
+    save(); print(name)
+elif cmd in ("set", "add_list"):
+    ref, _, val = rest[0].partition("=")
+    cfg, sec, opt = split(ref)
+    if cmd == "set" and not opt:
+        st.setdefault(cfg, {})[sec] = {".type": val}
+    elif cmd == "set":
+        st[cfg][sec][opt] = val
+    else:
+        st[cfg][sec].setdefault(opt, []).append(val)
+    save()
+elif cmd == "delete":
+    cfg, sec, opt = split(rest[0])
+    try:
+        if opt:
+            del st[cfg][sec][opt]
+        else:
+            del st[cfg][sec]
+    except KeyError:
+        sys.exit(1)
+    save()
+elif cmd == "commit":
+    st.setdefault("_commits", 0)
+    st["_commits"] += 1
+    save()
+else:
+    sys.exit(f"fake uci: {cmd} not supported")
+"""
+
+
+@pytest.fixture
+def router(tmp_path: Path) -> dict:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uci").write_text(FAKE_UCI)
+    (bin_dir / "uhttpd").write_text('#!/bin/sh\n[ "$1" = -m ] && echo "\\$1\\$fake\\$hash-of-${#2}-chars"\n')
+    (tmp_path / "rpcd-init").write_text('#!/bin/sh\necho restarted >> "$(dirname "$0")/restarts"\n')
+    for f in (*bin_dir.iterdir(), tmp_path / "rpcd-init"):
+        f.chmod(0o755)
+    acl_dir = tmp_path / "acl.d"
+    acl_dir.mkdir()
+    state = tmp_path / "uci.json"
+    state.write_text(
+        json.dumps(
+            {
+                "rpcd": {
+                    "cfg01": {".type": "rpcd", "socket": "/var/run/ubus/ubus.sock"},
+                    "cfg02": {
+                        ".type": "login",
+                        "username": "root",
+                        "password": "$p$root",
+                        "read": ["*"],
+                        "write": ["*"],
+                    },
+                },
+                "dhcp": {},
+                "firewall": {},
+            }
+        )
+    )
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_UCI_STATE": str(state),
+        "OPENWRT_MCP_ACL_DIR": str(acl_dir),
+        "OPENWRT_MCP_RPCD_INIT": str(tmp_path / "rpcd-init"),
+    }
+    return {"env": env, "state": state, "acl": acl_dir, "tmp": tmp_path}
+
+
+def run(router: dict, script: str, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [*SHELL, str(ROOT / "rpcd" / script), *args],
+        input=stdin,
+        env=router["env"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def logins(router: dict, user: str = "mcp") -> list[dict]:
+    st = json.loads(router["state"].read_text())
+    return [s for s in st["rpcd"].values() if s.get(".type") == "login" and s.get("username") == user]
+
+
+PW = "correct-horse-battery\n"
+
+
+def test_install_read_only_then_write_then_again_keeps_one_login(router: dict) -> None:
+    r = run(router, "install.sh", stdin=PW)
+    assert r.returncode == 0, r.stderr
+    [login] = logins(router)
+    assert login["read"] == ["openwrt-ubus-mcp-read"] and "write" not in login
+    assert login["password"].startswith("$1$") and "correct-horse" not in router["state"].read_text()
+    assert (router["acl"] / "openwrt-ubus-mcp.json").read_text() == (
+        ROOT / "rpcd/acl.d/openwrt-ubus-mcp.json"
+    ).read_text()
+
+    for _ in range(2):
+        r = run(router, "install.sh", "--write", stdin=PW)
+        assert r.returncode == 0, r.stderr
+        assert "updated rpcd login mcp" in r.stdout
+    [login] = logins(router)
+    assert login["read"] == ["openwrt-ubus-mcp-read"] and login["write"] == ["openwrt-ubus-mcp-write"]
+    assert (router["tmp"] / "restarts").read_text().count("restarted") == 3
+    assert len(logins(router, "root")) == 1
+
+
+def test_install_removes_duplicate_logins(router: dict) -> None:
+    st = json.loads(router["state"].read_text())
+    for n in ("cfg03", "cfg04"):
+        st["rpcd"][n] = {".type": "login", "username": "mcp", "password": "$1$old", "read": ["x", "y"]}
+    router["state"].write_text(json.dumps(st))
+    r = run(router, "install.sh", stdin=PW)
+    assert r.returncode == 0, r.stderr
+    assert "removed a duplicate mcp login" in r.stderr
+    [login] = logins(router)
+    assert login["read"] == ["openwrt-ubus-mcp-read"] and login["password"] != "$1$old"
+
+
+@pytest.mark.parametrize("stdin, why", [("short\n", "at least 12"), ("", "at least 12")])
+def test_install_refuses_weak_or_missing_password(router: dict, stdin: str, why: str) -> None:
+    r = run(router, "install.sh", stdin=stdin)
+    assert r.returncode != 0 and why in r.stderr
+    assert logins(router) == [] and not (router["tmp"] / "restarts").exists()
+
+
+@pytest.mark.parametrize("args", [["--user", "mcp;reboot"], ["--user", ""], ["--bogus"]])
+def test_install_refuses_bad_arguments(router: dict, args: list[str]) -> None:
+    r = run(router, "install.sh", *args, stdin=PW)
+    assert r.returncode == 2 and logins(router) == []
+
+
+def test_uninstall_removes_logins_and_acl_and_lists_leftovers(router: dict) -> None:
+    assert run(router, "install.sh", "--write", stdin=PW).returncode == 0
+    st = json.loads(router["state"].read_text())
+    st["rpcd"]["cfg09"] = {".type": "login", "username": "mcp", "password": "$1$dup"}
+    st["dhcp"]["mcp_lease_aabbcc000009"] = {".type": "host", "name": "board"}
+    st["firewall"]["mcp_fwd_web"] = {".type": "redirect", "name": "mcp:web"}
+    router["state"].write_text(json.dumps(st))
+
+    r = run(router, "uninstall.sh")
+    assert r.returncode == 0, r.stderr
+    assert "removed 2 rpcd login(s)" in r.stdout
+    assert logins(router) == [] and len(logins(router, "root")) == 1
+    assert not (router["acl"] / "openwrt-ubus-mcp.json").exists()
+    assert "dhcp.mcp_lease_aabbcc000009" in r.stdout and "firewall.mcp_fwd_web" in r.stdout
+    st = json.loads(router["state"].read_text())
+    assert "mcp_lease_aabbcc000009" in st["dhcp"]  # the server's own entries are left alone

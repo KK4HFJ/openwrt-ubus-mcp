@@ -43,8 +43,10 @@ async def main() -> int:
                 os.environ.setdefault(k.strip(), v.strip())
     s = Settings.from_env()
 
-    async with UbusClient(s.url, s.user, s.password, verify=s.verify_tls) as watcher, \
-            UbusClient(s.url, s.user, s.password, verify=s.verify_tls) as c:
+    async with (
+        UbusClient(s.url, s.user, s.password, verify=s.verify_tls) as watcher,
+        UbusClient(s.url, s.user, s.password, verify=s.verify_tls) as c,
+    ):
         print(f"{utc()} before: rule present = {await present(watcher)}")
 
         async def failing_check() -> bool:

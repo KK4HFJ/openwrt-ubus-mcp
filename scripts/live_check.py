@@ -54,8 +54,12 @@ async def main() -> int:
         for config in ("wireless", "network"):
             redact(await raw.call("uci", "get", {"config": config}), reference)
         refused = []
-        for obj, method, args in [("file", "read", {"path": "/etc/passwd"}), ("file", "exec", {"command": "/bin/true"}),
-                                  ("uci", "set", {"config": "system", "values": {}}), ("rc", "list", {})]:
+        for obj, method, args in [
+            ("file", "read", {"path": "/etc/passwd"}),
+            ("file", "exec", {"command": "/bin/true"}),
+            ("uci", "set", {"config": "system", "values": {}}),
+            ("rc", "list", {}),
+        ]:
             try:
                 await raw.call(obj, method, args)
                 raise SystemExit(f"ACL FAIL: {obj} {method} was allowed")
@@ -66,8 +70,15 @@ async def main() -> int:
 
     client = UbusClient(s.url, s.user, s.password, verify=s.verify_tls)
     mcp = build_server(client)
-    calls = [("router_info", {}), ("interfaces", {}), ("dhcp_leases", {}), ("wifi_status", {}),
-             ("wifi_clients", {}), ("firewall_config", {}), ("system_log", {"lines": 200})]
+    calls = [
+        ("router_info", {}),
+        ("interfaces", {}),
+        ("dhcp_leases", {}),
+        ("wifi_status", {}),
+        ("wifi_clients", {}),
+        ("firewall_config", {}),
+        ("system_log", {"lines": 200}),
+    ]
     calls += [("uci_show", {"config": c}) for c in ("network", "dhcp", "firewall", "system", "wireless")]
     out = {}
     for name, args in calls:
@@ -80,16 +91,21 @@ async def main() -> int:
 
     info = out[("router_info", "{}")]["board"]
     print(f"router: {info.get('model')}, OpenWrt {info.get('release', {}).get('version')}")
-    print("interfaces:", ", ".join(f"{i['interface']}({'up' if i['up'] else 'down'})"
-                                    for i in out[("interfaces", "{}")]["interfaces"]))
+    print(
+        "interfaces:",
+        ", ".join(f"{i['interface']}({'up' if i['up'] else 'down'})" for i in out[("interfaces", "{}")]["interfaces"]),
+    )
     leases = out[("dhcp_leases", "{}")]
     print(f"dhcp leases: {len(leases['dhcp_leases'])} v4, {len(leases['dhcp6_leases'])} v6")
     radios = out[("wifi_status", "{}")]["radios"]
     print("radios:", ", ".join(f"{r['device']} ch {r.get('channel')}" for r in radios))
     print(f"wifi clients: {out[('wifi_clients', '{}')]['count']}")
     fw = out[("firewall_config", "{}")]
-    print("firewall zones:", ", ".join(z["options"].get("name", "?") for z in fw["zones"]),
-          f"| forwardings {len(fw['forwardings'])}, rules {len(fw['rules'])}, redirects {len(fw['redirects'])}")
+    print(
+        "firewall zones:",
+        ", ".join(z["options"].get("name", "?") for z in fw["zones"]),
+        f"| forwardings {len(fw['forwardings'])}, rules {len(fw['rules'])}, redirects {len(fw['redirects'])}",
+    )
     print(f"system log lines: {out[('system_log', json.dumps({'lines': 200}))]['count']}")
     wl = out[("uci_show", json.dumps({"config": "wireless"}))]["sections"]
     keys = [s["options"]["key"] for s in wl if "key" in s["options"]]

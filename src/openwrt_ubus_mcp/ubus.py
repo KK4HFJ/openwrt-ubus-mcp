@@ -79,7 +79,7 @@ class UbusClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def __aenter__(self) -> "UbusClient":
+    async def __aenter__(self) -> UbusClient:
         return self
 
     async def __aexit__(self, *exc: object) -> None:

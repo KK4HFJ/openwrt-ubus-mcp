@@ -1,0 +1,34 @@
+#!/bin/sh
+# Remove the openwrt-ubus-mcp rpcd login(s) and ACL from an OpenWrt router. Run it ON the router:
+#
+#   ssh root@192.168.1.1 sh /tmp/openwrt-ubus-mcp/uninstall.sh [--user NAME]
+#
+# Entries the server made (sections named mcp_* in dhcp and firewall) are left alone; it lists them so you can
+# remove them in LuCI or with the server's own remove tools first. Restarting rpcd logs everyone out of LuCI.
+set -eu
+
+USER_NAME=mcp
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--user) [ $# -ge 2 ] || { echo "usage: $0 [--user NAME]" >&2; exit 2; }; USER_NAME=$2; shift ;;
+		*) echo "usage: $0 [--user NAME]" >&2; exit 2 ;;
+	esac
+	shift
+done
+case "$USER_NAME" in ''|*[!A-Za-z0-9_-]*) echo "the user name may only use letters, digits, - and _" >&2; exit 2 ;; esac
+
+SECTIONS=$(uci -q -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='$USER_NAME'\$/\1/p" | sed '1!G;h;$!d')
+n=0
+for s in $SECTIONS; do uci delete "rpcd.$s"; n=$((n + 1)); done
+[ $n -gt 0 ] && uci commit rpcd
+echo "removed $n rpcd login(s) named $USER_NAME"
+rm -f "${OPENWRT_MCP_ACL_DIR:-/usr/share/rpcd/acl.d}/openwrt-ubus-mcp.json" && echo "removed the ACL"
+${OPENWRT_MCP_RPCD_INIT:-/etc/init.d/rpcd} restart
+echo "rpcd restarted: LuCI sessions were logged out."
+
+LEFT=$(uci -q -X show dhcp; uci -q -X show firewall) || true
+LEFT=$(echo "$LEFT" | sed -nE 's/^(dhcp|firewall)\.(mcp_[^.=]*)=.*/\1.\2/p')
+if [ -n "$LEFT" ]; then
+	echo "still on the router, made by the server (not removed):"
+	echo "$LEFT" | sed 's/^/  /'
+fi

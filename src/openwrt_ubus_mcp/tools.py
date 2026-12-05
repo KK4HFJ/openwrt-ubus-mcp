@@ -66,7 +66,7 @@ async def _wifi_devices(c: UbusClient) -> list[str]:
 async def wifi_status(c: UbusClient) -> dict[str, Any]:
     devices = await _wifi_devices(c)
     infos = await asyncio.gather(*(c.call("iwinfo", "info", {"device": d}) for d in devices))
-    return {"radios": [{"device": d, **info} for d, info in zip(devices, infos)]}
+    return {"radios": [{"device": d, **info} for d, info in zip(devices, infos, strict=True)]}
 
 
 async def wifi_clients(c: UbusClient) -> dict[str, Any]:
@@ -77,9 +77,9 @@ async def wifi_clients(c: UbusClient) -> dict[str, Any]:
         leases = (await c.call("luci-rpc", "getDHCPLeases")).get("dhcp_leases", [])
     except UbusError:
         leases = []
-    by_mac = {str(l.get("macaddr", "")).lower(): l for l in leases}
+    by_mac = {str(le.get("macaddr", "")).lower(): le for le in leases}
     clients = []
-    for dev, data in zip(devices, lists):
+    for dev, data in zip(devices, lists, strict=True):
         for s in data.get("results", []):
             mac = str(s.get("mac", "")).lower()
             lease = by_mac.get(mac, {})
@@ -108,9 +108,20 @@ async def _uci_get(c: UbusClient, config: str) -> dict[str, Any]:
 async def firewall_config(c: UbusClient) -> dict[str, Any]:
     secs = _sections(await _uci_get(c, "firewall"))
     groups: dict[str, list[dict[str, Any]]] = {
-        "defaults": [], "zones": [], "forwardings": [], "rules": [], "redirects": [], "other": []
+        "defaults": [],
+        "zones": [],
+        "forwardings": [],
+        "rules": [],
+        "redirects": [],
+        "other": [],
     }
-    names = {"defaults": "defaults", "zone": "zones", "forwarding": "forwardings", "rule": "rules", "redirect": "redirects"}
+    names = {
+        "defaults": "defaults",
+        "zone": "zones",
+        "forwarding": "forwardings",
+        "rule": "rules",
+        "redirect": "redirects",
+    }
     for s in secs:
         groups[names.get(s["type"] or "", "other")].append(s)
     return groups

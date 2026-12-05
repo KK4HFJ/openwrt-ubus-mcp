@@ -1,0 +1,70 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.KK4HFJ/openwrt-ubus-mcp",
+  "title": "OpenWrt ubus MCP",
+  "description": "OpenWrt over ubus: no SSH, router-enforced ACL, and changes that roll back if they break access.",
+  "repository": {
+    "url": "https://github.com/KK4HFJ/openwrt-ubus-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "openwrt-ubus-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "OPENWRT_URL",
+          "description": "The router's ubus endpoint (default http://192.168.1.1/ubus)",
+          "isRequired": false
+        },
+        {
+          "name": "OPENWRT_USER",
+          "description": "rpcd login with the openwrt-ubus-mcp ACL (default mcp)",
+          "isRequired": false
+        },
+        {
+          "name": "OPENWRT_PASSWORD",
+          "description": "Password of that rpcd login",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "OPENWRT_VERIFY_TLS",
+          "description": "true, false, or a CA file path, for an https:// router URL",
+          "isRequired": false
+        }
+      ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/kk4hfj/openwrt-ubus-mcp:0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "OPENWRT_URL",
+          "description": "The router's ubus endpoint (default http://192.168.1.1/ubus)",
+          "isRequired": false
+        },
+        {
+          "name": "OPENWRT_PASSWORD",
+          "description": "Password of the rpcd login",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "MCP_TRANSPORT",
+          "description": "stdio for MCP clients that start the container (the image defaults to http)",
+          "isRequired": true,
+          "default": "stdio"
+        }
+      ]
+    }
+  ]
+}

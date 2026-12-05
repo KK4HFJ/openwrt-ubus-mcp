@@ -28,6 +28,7 @@ from .ubus import UbusClient, UbusError
 
 PREFIX = "mcp_"
 APPLY_TIMEOUT = 30  # seconds the router waits for ``uci confirm`` before it rolls back
+SETTLE = 5.0  # seconds to let rpcd finish reloading services before the check
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -162,6 +163,7 @@ class Writer:
         *,
         timeout: int = APPLY_TIMEOUT,
         check: Callable[[], Awaitable[bool]] | None = None,
+        settle: float = SETTLE,
         check_attempts: int = 3,
         check_interval: float = 3.0,
         poll_interval: float = 2.0,
@@ -173,6 +175,12 @@ class Writer:
         self.check = check or client.fresh_check
         self.check_attempts = check_attempts
         self.check_interval = check_interval
+        self.settle = settle
+        if not 0 <= settle <= 20:
+            raise ValueError("the settle delay must be between 0 and 20 s")
+        # The last check must finish well inside the rollback window, or confirm comes too late.
+        if settle + (check_attempts - 1) * check_interval > timeout - 10:
+            raise ValueError("settle and check retries must end at least 10 s before the rollback timeout")
         self.poll_interval = poll_interval
         self.sleep = sleep
         self.clock = clock
@@ -244,6 +252,11 @@ class Writer:
             await self._revert(session, configs)
             raise UbusError(f"the router refused to apply ({e}); nothing was changed") from None
         mark(f"uci apply (rollback armed, {self.timeout} s)")
+        if self.settle:
+            # rpcd reloads the affected services in the background after apply. Checking at once
+            # proves only that the router answers, not that the change has taken effect.
+            await self.sleep(self.settle)
+            mark(f"waited {self.settle:g} s for services to reload")
 
         ok = False
         for attempt in range(1, self.check_attempts + 1):
@@ -384,15 +397,20 @@ async def static_lease_add(w: Writer, mac: str, ip: str, name: str, confirm: boo
     section = _unique_section(dhcp, PREFIX + "lease_" + mac.replace(":", "").lower())
 
     async def stage(session: str) -> dict[str, Any]:
-        await c.call_in(session, "uci", "add", {"config": "dhcp", "type": "host", "name": section,
-                                                "values": {"name": name, "mac": mac, "ip": ip}})
+        await c.call_in(
+            session,
+            "uci",
+            "add",
+            {"config": "dhcp", "type": "host", "name": section, "values": {"name": name, "mac": mac, "ip": ip}},
+        )
         return {"section": section}
 
     return await w.run(("dhcp",), f"static lease {name}: {mac} -> {ip}", stage, confirm)
 
 
-async def _remove(w: Writer, config: str, typ: str, section: str | None, name: str | None,
-                  force: bool, confirm: bool, what: str) -> dict[str, Any]:
+async def _remove(
+    w: Writer, config: str, typ: str, section: str | None, name: str | None, force: bool, confirm: bool, what: str
+) -> dict[str, Any]:
     c = w.c
     values = await uci_values(c, config)
     sec = _find(values, typ, section, name)
@@ -406,13 +424,15 @@ async def _remove(w: Writer, config: str, typ: str, section: str | None, name: s
     return await w.run((config,), f"remove {what} {sec}", stage, confirm)
 
 
-async def static_lease_remove(w: Writer, section: str | None = None, mac: str | None = None,
-                              force: bool = False, confirm: bool = False) -> dict[str, Any]:
+async def static_lease_remove(
+    w: Writer, section: str | None = None, mac: str | None = None, force: bool = False, confirm: bool = False
+) -> dict[str, Any]:
     if mac and not section:
         m = norm_mac(mac)
         dhcp = await uci_values(w.c, "dhcp")
-        hits = [k for k, s in dhcp.items() if s.get(".type") == "host"
-                and m in [x.upper() for x in _as_list(s.get("mac"))]]
+        hits = [
+            k for k, s in dhcp.items() if s.get(".type") == "host" and m in [x.upper() for x in _as_list(s.get("mac"))]
+        ]
         if not hits:
             raise InvalidInput(f"no static lease for {m}")
         section = hits[0]
@@ -420,8 +440,15 @@ async def static_lease_remove(w: Writer, section: str | None = None, mac: str | 
 
 
 async def port_forward_add(
-    w: Writer, name: str, src_dport: str, dest_ip: str, dest_port: str | None = None,
-    proto: str = "tcp udp", src: str = "wan", dest: str = "lan", enabled: bool = True,
+    w: Writer,
+    name: str,
+    src_dport: str,
+    dest_ip: str,
+    dest_port: str | None = None,
+    proto: str = "tcp udp",
+    src: str = "wan",
+    dest: str = "lan",
+    enabled: bool = True,
     confirm: bool = False,
 ) -> dict[str, Any]:
     c = w.c
@@ -434,33 +461,57 @@ async def port_forward_add(
     dest_ip = await check_lan_ip(c, dest_ip, dest)
     fw = await uci_values(c, "firewall")
     for k, s in fw.items():
-        if s.get(".type") == "redirect" and s.get("src") == src and s.get("src_dport") == src_dport \
-                and set(_as_list(s.get("proto") or "tcp udp")) & set(proto.split()):
+        if (
+            s.get(".type") == "redirect"
+            and s.get("src") == src
+            and s.get("src_dport") == src_dport
+            and set(_as_list(s.get("proto") or "tcp udp")) & set(proto.split())
+        ):
             raise InvalidInput(f"{src} port {src_dport} is already forwarded (section {k})")
     section = _unique_section(fw, PREFIX + "fwd_" + slug(name))
-    values = {"name": f"mcp:{name}", "target": "DNAT", "src": src, "dest": dest, "proto": proto,
-              "src_dport": src_dport, "dest_ip": dest_ip, "dest_port": dest_port,
-              "enabled": "1" if enabled else "0"}
+    values = {
+        "name": f"mcp:{name}",
+        "target": "DNAT",
+        "src": src,
+        "dest": dest,
+        "proto": proto,
+        "src_dport": src_dport,
+        "dest_ip": dest_ip,
+        "dest_port": dest_port,
+        "enabled": "1" if enabled else "0",
+    }
 
     async def stage(session: str) -> dict[str, Any]:
-        await c.call_in(session, "uci", "add", {"config": "firewall", "type": "redirect", "name": section,
-                                                "values": values})
+        await c.call_in(
+            session, "uci", "add", {"config": "firewall", "type": "redirect", "name": section, "values": values}
+        )
         return {"section": section}
 
     state = "" if enabled else " (disabled)"
-    return await w.run(("firewall",), f"port forward {name}: {src}:{src_dport}/{proto} -> {dest_ip}:{dest_port}{state}",
-                       stage, confirm)
+    return await w.run(
+        ("firewall",), f"port forward {name}: {src}:{src_dport}/{proto} -> {dest_ip}:{dest_port}{state}", stage, confirm
+    )
 
 
-async def port_forward_remove(w: Writer, section: str | None = None, name: str | None = None,
-                              force: bool = False, confirm: bool = False) -> dict[str, Any]:
+async def port_forward_remove(
+    w: Writer, section: str | None = None, name: str | None = None, force: bool = False, confirm: bool = False
+) -> dict[str, Any]:
     return await _remove(w, "firewall", "redirect", section, name, force, confirm, "port forward")
 
 
 async def firewall_rule_add(
-    w: Writer, name: str, src: str, target: str = "ACCEPT", proto: str = "tcp udp",
-    dest: str | None = None, dest_port: str | None = None, src_ip: str | None = None,
-    dest_ip: str | None = None, family: str = "any", enabled: bool = True, confirm: bool = False,
+    w: Writer,
+    name: str,
+    src: str,
+    target: str = "ACCEPT",
+    proto: str = "tcp udp",
+    dest: str | None = None,
+    dest_port: str | None = None,
+    src_ip: str | None = None,
+    dest_ip: str | None = None,
+    family: str = "any",
+    enabled: bool = True,
+    confirm: bool = False,
 ) -> dict[str, Any]:
     c = w.c
     name = check_label(name)
@@ -482,8 +533,13 @@ async def firewall_rule_add(
                 raise InvalidInput(f"{what} is not an address or network: {v!r}") from None
     fw = await uci_values(c, "firewall")
     section = _unique_section(fw, PREFIX + "rule_" + slug(name))
-    values: dict[str, Any] = {"name": f"mcp:{name}", "src": src, "proto": proto, "target": target,
-                              "enabled": "1" if enabled else "0"}
+    values: dict[str, Any] = {
+        "name": f"mcp:{name}",
+        "src": src,
+        "proto": proto,
+        "target": target,
+        "enabled": "1" if enabled else "0",
+    }
     for k, v in (("dest", dest), ("dest_port", dest_port), ("src_ip", src_ip), ("dest_ip", dest_ip)):
         if v is not None:
             values[k] = v
@@ -491,16 +547,18 @@ async def firewall_rule_add(
         values["family"] = family
 
     async def stage(session: str) -> dict[str, Any]:
-        await c.call_in(session, "uci", "add", {"config": "firewall", "type": "rule", "name": section,
-                                                "values": values})
+        await c.call_in(
+            session, "uci", "add", {"config": "firewall", "type": "rule", "name": section, "values": values}
+        )
         return {"section": section}
 
     state = "" if enabled else " (disabled)"
     return await w.run(("firewall",), f"firewall rule {name}: {target} from {src}{state}", stage, confirm)
 
 
-async def firewall_rule_remove(w: Writer, section: str | None = None, name: str | None = None,
-                               force: bool = False, confirm: bool = False) -> dict[str, Any]:
+async def firewall_rule_remove(
+    w: Writer, section: str | None = None, name: str | None = None, force: bool = False, confirm: bool = False
+) -> dict[str, Any]:
     return await _remove(w, "firewall", "rule", section, name, force, confirm, "firewall rule")
 
 

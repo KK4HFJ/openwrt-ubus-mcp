@@ -22,6 +22,26 @@ id = "crypt-hash"
 description = "Password hash (rpcd login)"
 regex = '''\$(1|5|6)\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{20,}'''
 
+[[rules]]
+id = "public-ipv4"
+description = "Public IPv4 address"
+regex = '''\b(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})){3}\b'''
+[[rules.allowlists]]
+description = "loopback, netmasks, unspecified, private ranges, documentation ranges, well-known resolvers"
+regexTarget = "match"
+regexes = ['''^(?:127\.|255\.|0\.0\.0\.0$|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|169\.254\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|1\.1\.1\.1$|8\.8\.8\.8$|8\.8\.4\.4$)''']
+
+[[rules]]
+id = "hostinger-server-name"
+description = "Hostinger VPS hostname"
+regex = '''\bsrv[0-9]{6,}(?:\.hstgr\.cloud)?\b'''
+
+[[rules]]
+id = "n8n-webhook-url"
+description = "n8n webhook URL"
+regex = '''https?://[A-Za-z0-9.-]+/webhook(?:-test)?/[A-Za-z0-9/_-]+'''
+
 [allowlist]
 description = "OpenWrt defaults used in docs and examples"
 regexes = ['''192\.168\.1\.1\b''']
+paths = ['''\.png$''', '''(^|/)\.gitleaks\.toml$''']

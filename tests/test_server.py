@@ -6,13 +6,12 @@ from typing import Any
 
 import httpx
 import pytest
+from fake_ubus import ALL_SECRETS, GUEST_SAE, PASSWORD, USER, WG_PRIVATE, WIFI_KEY, FakeUbus
 
 from openwrt_ubus_mcp import tools
-from openwrt_ubus_mcp.redact import MASK, SecretStore, ScrubFilter, clean, redact, scrub
+from openwrt_ubus_mcp.redact import MASK, ScrubFilter, SecretStore, clean, redact, scrub
 from openwrt_ubus_mcp.server import BearerAuth, Settings, build_server, http_app
 from openwrt_ubus_mcp.ubus import UbusAccessDenied, UbusClient, UbusError, UbusLoginFailed
-
-from fake_ubus import ALL_SECRETS, GUEST_SAE, PASSWORD, USER, WG_PRIVATE, WIFI_KEY, FakeUbus
 
 URL = "http://192.168.1.1/ubus"
 TOOL_CALLS: list[tuple[str, dict[str, Any]]] = [
@@ -126,8 +125,18 @@ async def test_http_error_status() -> None:
 
 
 def test_redact_masks_every_secret_name() -> None:
-    names = ["key", "psk", "password", "sae_password", "auth_secret", "acct_secret",
-             "priv_key", "private_key", "preshared_key", "KEY"]
+    names = [
+        "key",
+        "psk",
+        "password",
+        "sae_password",
+        "auth_secret",
+        "acct_secret",
+        "priv_key",
+        "private_key",
+        "preshared_key",
+        "KEY",
+    ]
     data = {n: f"value-of-{n}" for n in names}
     data["ssid"] = "keep-me"
     out = redact(data)
@@ -191,7 +200,7 @@ async def test_interfaces(client: UbusClient) -> None:
 
 async def test_dhcp_leases(client: UbusClient) -> None:
     r = await tools.dhcp_leases(client)
-    assert [l["hostname"] for l in r["dhcp_leases"]] == ["probe", "laptop"]
+    assert [le["hostname"] for le in r["dhcp_leases"]] == ["probe", "laptop"]
     assert r["dhcp6_leases"] == []
 
 
@@ -233,7 +242,9 @@ async def test_uci_show_order_and_shape(client: UbusClient) -> None:
     r = await tools.uci_show(client, "network")
     assert [s["section"] for s in r["sections"]] == ["loopback", "lan", "wan", "wg0"]
     assert r["sections"][1] == {
-        "section": "lan", "type": "interface", "anonymous": False,
+        "section": "lan",
+        "type": "interface",
+        "anonymous": False,
         "options": {"device": "br-lan", "proto": "static", "ipaddr": "192.168.1.1", "netmask": "255.255.255.0"},
     }
 
@@ -257,10 +268,25 @@ async def test_system_log_lines_and_filter(client: UbusClient, fake: FakeUbus) -
 # -- through the MCP server: what a client actually receives ---------------------------
 
 
-READ_TOOLS = ["router_info", "interfaces", "dhcp_leases", "wifi_status", "wifi_clients",
-              "firewall_config", "uci_show", "system_log", "pending_changes"]
-WRITE_TOOLS = ["static_lease_add", "static_lease_remove", "port_forward_add", "port_forward_remove",
-               "firewall_rule_add", "firewall_rule_remove"]
+READ_TOOLS = [
+    "router_info",
+    "interfaces",
+    "dhcp_leases",
+    "wifi_status",
+    "wifi_clients",
+    "firewall_config",
+    "uci_show",
+    "system_log",
+    "pending_changes",
+]
+WRITE_TOOLS = [
+    "static_lease_add",
+    "static_lease_remove",
+    "port_forward_add",
+    "port_forward_remove",
+    "firewall_rule_add",
+    "firewall_rule_remove",
+]
 
 
 async def test_server_tools_and_annotations(client: UbusClient) -> None:
@@ -347,10 +373,16 @@ async def test_password_only_sent_in_login(client: UbusClient, fake: FakeUbus) -
 
 
 def test_settings_from_env() -> None:
-    s = Settings.from_env({
-        "OPENWRT_URL": "https://192.168.1.1/ubus", "OPENWRT_PASSWORD": "x", "OPENWRT_VERIFY_TLS": "false",
-        "MCP_TRANSPORT": "http", "MCP_HTTP_PORT": "9000", "MCP_HTTP_ALLOWED_HOSTS": "a.example, b.example:9000",
-    })
+    s = Settings.from_env(
+        {
+            "OPENWRT_URL": "https://192.168.1.1/ubus",
+            "OPENWRT_PASSWORD": "x",
+            "OPENWRT_VERIFY_TLS": "false",
+            "MCP_TRANSPORT": "http",
+            "MCP_HTTP_PORT": "9000",
+            "MCP_HTTP_ALLOWED_HOSTS": "a.example, b.example:9000",
+        }
+    )
     assert s.verify_tls is False and s.http_port == 9000 and s.transport == "http"
     assert s.allowed_hosts == ["a.example", "b.example:9000"]
     assert Settings.from_env({}).http_bind == "127.0.0.1"
@@ -362,14 +394,17 @@ def test_bearer_requires_token() -> None:
 
 
 INIT = {
-    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
 }
 MCP_HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
 
 
-async def _post(client: UbusClient, settings: Settings, headers: dict[str, str],
-                host: str = "127.0.0.1:8765") -> httpx.Response:
+async def _post(
+    client: UbusClient, settings: Settings, headers: dict[str, str], host: str = "127.0.0.1:8765"
+) -> httpx.Response:
     from asgi_lifespan import LifespanManager  # type: ignore[import-not-found]
 
     app = http_app(build_server(client), settings)  # a session manager runs only once: new app each time
@@ -381,8 +416,9 @@ async def _post(client: UbusClient, settings: Settings, headers: dict[str, str],
 
 @pytest.fixture
 def http_settings() -> Settings:
-    return Settings(password=PASSWORD, transport="http", bearer_token="test-token-abcdef",
-                    allowed_hosts=["router-mcp.example"])
+    return Settings(
+        password=PASSWORD, transport="http", bearer_token="test-token-abcdef", allowed_hosts=["router-mcp.example"]
+    )
 
 
 async def test_http_rejects_missing_or_wrong_token(client: UbusClient, http_settings: Settings) -> None:

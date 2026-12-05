@@ -7,13 +7,12 @@ import json
 from typing import Any
 
 import pytest
+from fake_ubus import ALL_SECRETS, PASSWORD, USER, WIFI_KEY, FakeUbus
 
 from openwrt_ubus_mcp import writes
 from openwrt_ubus_mcp.server import build_server
 from openwrt_ubus_mcp.ubus import UbusAccessDenied, UbusClient, UbusError
 from openwrt_ubus_mcp.writes import InvalidInput, Writer
-
-from fake_ubus import ALL_SECRETS, PASSWORD, USER, WIFI_KEY, FakeUbus
 
 URL = "http://192.168.1.1/ubus"
 
@@ -30,12 +29,14 @@ async def client(fake: FakeUbus):
     await c.aclose()
 
 
-def make_writer(client: UbusClient, fake: FakeUbus, check_ok: bool | None = None) -> Writer:
+def make_writer(client: UbusClient, fake: FakeUbus, check_ok: bool | None = None, **kw: Any) -> Writer:
     check = None
     if check_ok is not None:
+
         async def check() -> bool:  # type: ignore[misc]
             return check_ok
-    return Writer(client, check=check, sleep=fake.sleep, clock=fake.clock)
+
+    return Writer(client, check=check, sleep=fake.sleep, clock=fake.clock, **kw)
 
 
 @pytest.fixture
@@ -91,7 +92,12 @@ async def test_confirm_applies_checks_and_confirms(w: Writer, fake: FakeUbus) ->
     r = await writes.static_lease_add(w, "aa:bb:cc:00:00:09", "192.168.1.60", "board", confirm=True)
     assert r["status"] == "applied", r
     host = fake.committed["dhcp"]["mcp_lease_aabbcc000009"]
-    assert (host[".type"], host["mac"], host["ip"], host["name"]) == ("host", "AA:BB:CC:00:00:09", "192.168.1.60", "board")
+    assert (host[".type"], host["mac"], host["ip"], host["name"]) == (
+        "host",
+        "AA:BB:CC:00:00:09",
+        "192.168.1.60",
+        "board",
+    )
     m = methods(fake)
     assert m.index("apply") < m.index("confirm")
     apply_args = next(a for o, mm, a in fake.calls if mm == "apply")
@@ -334,8 +340,11 @@ async def test_write_output_is_scrubbed(client: UbusClient, fake: FakeUbus, conf
     # A name that happens to equal the Wi-Fi key (allowed characters) must still come back masked.
     mcp = build_server(client, make_writer(client, fake))
     await client.login()  # seeds the scrubber with the wireless key
-    text = dump(await mcp.call_tool("port_forward_add", {"name": WIFI_KEY, "src_dport": "18080",
-                                                          "dest_ip": "192.168.1.77", "confirm": confirm}))
+    text = dump(
+        await mcp.call_tool(
+            "port_forward_add", {"name": WIFI_KEY, "src_dport": "18080", "dest_ip": "192.168.1.77", "confirm": confirm}
+        )
+    )
     for s in ALL_SECRETS:
         assert s not in text
     assert "***" in text
@@ -349,11 +358,40 @@ async def test_force_remove_through_tool_shows_what_is_removed(client: UbusClien
 
 async def test_half_staged_change_is_reverted_on_error(w: Writer, client: UbusClient, fake: FakeUbus) -> None:
     async def stage(session: str) -> dict[str, Any]:
-        await client.call_in(session, "uci", "add", {"config": "firewall", "type": "rule", "name": "mcp_rule_half",
-                                                     "values": {"name": "mcp:half"}})
+        await client.call_in(
+            session,
+            "uci",
+            "add",
+            {"config": "firewall", "type": "rule", "name": "mcp_rule_half", "values": {"name": "mcp:half"}},
+        )
         raise UbusError("second step failed")
 
     with pytest.raises(UbusError, match="second step"):
         await w.run(("firewall",), "half", stage, confirm=True)
     assert nothing_staged(fake)
     assert "apply" not in methods(fake)
+
+
+async def test_check_waits_for_services_to_settle(client: UbusClient, fake: FakeUbus) -> None:
+    seen: list[float] = []
+
+    async def check() -> bool:
+        seen.append(fake.now)
+        return True
+
+    w = Writer(client, check=check, settle=5, sleep=fake.sleep, clock=fake.clock)
+    applied_at = fake.now
+    r = await writes.static_lease_add(w, "aa:bb:cc:00:00:09", "192.168.1.60", "board", confirm=True)
+    assert r["status"] == "applied"
+    assert seen and seen[0] - applied_at >= 5
+    assert any("waited 5 s" in t for t in r["timeline"])
+
+
+def test_settle_and_retries_must_fit_the_rollback_window(client: UbusClient) -> None:
+    with pytest.raises(ValueError, match="before the rollback timeout"):
+        Writer(client, timeout=30, settle=15, check_attempts=3, check_interval=3)
+    Writer(client, timeout=30, settle=5, check_attempts=3, check_interval=3)  # 11 s: fine
+    with pytest.raises(ValueError, match="between 0 and 20"):
+        Writer(client, timeout=60, settle=21)
+    with pytest.raises(ValueError, match="between 0 and 20"):
+        Writer(client, settle=-1)

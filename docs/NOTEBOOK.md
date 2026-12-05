@@ -333,7 +333,7 @@ for an allowed method is ubus status 6.
 ## 2026-12-05 06:01 — Live test (a): a static lease that stays
 
 ```
-static_lease_add(mac="aa:bb:cc:dd:ee:01", ip="192.168.1.144", name="example-node")
+static_lease_add(mac="aa:bb:cc:dd:ee:01", ip="192.168.1.100", name="example-node")
 ```
 
 Preview (nothing applied):
@@ -343,7 +343,7 @@ Preview (nothing applied):
  "changes": {"dhcp": [["set", "mcp_lease_aabbccddee01", "host"],
                       ["set", "mcp_lease_aabbccddee01", "name", "example-node"],
                       ["set", "mcp_lease_aabbccddee01", "mac", "AA:BB:CC:DD:EE:01"],
-                      ["set", "mcp_lease_aabbccddee01", "ip", "192.168.1.144"]]},
+                      ["set", "mcp_lease_aabbccddee01", "ip", "192.168.1.100"]]},
  "next": "Nothing has changed yet. Call again with confirm=true to apply. ..."}
 ```
 
@@ -443,15 +443,15 @@ had suggested, and that would have made every rollback report "unknown".
 ## 2026-12-05 06:16 — Live test (c): a port forward, added and removed
 
 ```
-port_forward_add(name="test-forward", src_dport="18080", dest_ip="192.168.1.250", dest_port="80", proto="tcp")
+port_forward_add(name="test-forward", src_dport="18080", dest_ip="192.168.1.200", dest_port="80", proto="tcp")
 ```
 
-(.250 is outside the DHCP pool, so nothing uses it.)
+(.200 is outside the DHCP pool, so nothing uses it.)
 
 ```
 06:16:47Z ADD preview: 10 settings on mcp_fwd_test_forward (target DNAT, src wan, ...)
 06:16:47Z ADD: applied      apply +0.0 s, check +0.1 s, confirm +0.1 s
-06:16:47Z present: name mcp:test-forward, wan:18080/tcp -> 192.168.1.250:80, enabled
+06:16:47Z present: name mcp:test-forward, wan:18080/tcp -> 192.168.1.200:80, enabled
 06:17:07Z REMOVE preview: [["remove", "mcp_fwd_test_forward"]]
 06:17:08Z REMOVE: applied   apply +0.0 s, check +0.1 s, confirm +0.1 s
 06:17:08Z firewall identical to before: True
@@ -464,3 +464,99 @@ The owner saw it appear and disappear on LuCI's **Port Forwards** tab.
 the background, so at that moment the check proves the router answers and the login works,
 not that the firewall reload has finished. For changes that could cut off access, a short
 settle delay before the check would be stricter. Noted, not changed yet.
+
+---
+
+## 2026-12-05 06:22 — A settle delay before the check
+
+**Why.** In every live test the check ran 0.1 s after `uci apply`. rpcd reloads the affected
+services (dnsmasq, firewall) *in the background*, so a check that early only proves the
+router answers and the login works, not that the new config has taken effect. A change that
+cuts off access might pass a check made before the reload finished.
+
+**Change.** After `apply`, wait `OPENWRT_SETTLE_SECONDS` (default 5) before the first check.
+The settle time plus the check retries must end at least 10 s before the rollback timeout
+(`OPENWRT_ROLLBACK_TIMEOUT`, default 30), or `uci confirm` could arrive too late; the server
+refuses to start with values that don't fit. Removing the wait makes a test fail.
+
+**Live** (a disabled rule added, then removed, both confirmed):
+
+```
+ADD     applied (5.3 s)
+    +  0.0s uci apply (rollback armed, 30 s)
+    +  5.0s waited 5 s for services to reload
+    +  5.1s check 1: router answers
+    +  5.1s uci confirm
+REMOVE  applied (5.2 s)
+firewall identical to before: True
+```
+
+The cost is 5 s per change, which is nothing next to the safety it buys.
+
+The settle time is now limited to 0–20 s (`ValueError` otherwise), and a test fails if the wait
+is removed.
+
+**Live test (a) again, with the settle delay** (06:32Z): a static lease for a made-up, locally
+administered MAC on a spare address outside the DHCP pool, added and then removed, both confirmed:
+
+```
+ADD     applied (5.3 s)
+    +  0.0s uci apply (rollback armed, 30 s)
+    +  5.0s waited 5 s for services to reload
+    +  5.1s check 1: router answers
+    +  5.1s uci confirm
+REMOVE  applied (5.2 s)   (same timeline)
+dhcp identical to before: True | pending: {}
+```
+
+---
+
+## 2026-12-05 06:35 — A router installer that can't make a second login
+
+**Goal.** Replace the hand-typed `uci` lines in the README. In phase 1 they produced *two*
+`mcp` logins when run twice, which broke the first live script.
+
+**`rpcd/install.sh`** (ash/BusyBox, runs on the router): copies the ACL, then finds every rpcd
+login with the username, keeps the first, deletes the rest (from the last, so section indexes
+don't shift), and sets the password hash and the ACL groups on the one that is left. The
+password is read with echo off (or from stdin), must be at least 12 characters, and is hashed
+with `uhttpd -m`; it never appears on a command line. The login is read-only unless `--write`.
+`rpcd/uninstall.sh` removes the login(s) and the ACL, and lists any `mcp_*` sections still in
+`dhcp` or `firewall` without touching them.
+
+**What a reader would trip on.**
+- `uci show` names unnamed sections `@login[N]`; `uci -X show` gives the stable `cfgXXXXXX`
+  names, which the scripts use.
+- BusyBox `sed` may not support `\|` in a basic regex; the scripts use `sed -E`.
+
+**Tests.** `tests/test_router_scripts.py` runs both scripts under `busybox ash` with a stand-in
+`uci` (a small Python script keeping UCI state in JSON): read-only install, then `--write` twice
+(still one login), duplicates removed, a short or missing password refused before anything
+changes, bad `--user` values refused, and uninstall leaving the server's own entries alone. Two
+mutations (no duplicate removal; no password length check) each make tests fail.
+
+---
+
+## 2026-12-05 06:40 — Release prep: CI, packaging, and an honest comparison
+
+- **CI** (`ci.yml`, every push): tests on Python 3.11–3.13 (with BusyBox for the script tests),
+  ruff check and format, wheel and sdist built, `twine check`ed and installed outside the
+  checkout, and the Docker image built and checked (it must refuse to start without a password,
+  and its MCP Registry label must match `server.json`). Nothing is pushed anywhere.
+  `secrets.yml` runs gitleaks over the full history. **`publish.yml` runs only by hand**: GHCR,
+  then PyPI (trusted publishing, no token), then the MCP Registry.
+- **ruff** found 20 issues on the first run, all cosmetic: long lines, import order, a variable
+  named `l`, and `zip()` without `strict=True`. The `zip()` calls pair radios with
+  `asyncio.gather` results, which always match in length, so `strict=True` simply states that.
+- **Names**: `openwrt-ubus-mcp` is free on PyPI and in the MCP Registry, and nothing public
+  exists at `ghcr.io/kk4hfj/openwrt-ubus-mcp` (that namespace is the owner's own anyway).
+  Nothing was reserved.
+- **The comparison.** The first draft said other OpenWrt MCP servers "either log in with a
+  shell or stay read-only". A look at what exists showed that's wrong. Some do SSH in, but the
+  most developed ones run their own daemon *on* the router, with a policy engine, an audit log
+  and even rollback-armed changes. Another uses a REST API that has to be installed on the
+  router. What is actually distinct here is narrower: **nothing to install on the router, no
+  SSH at all, and limits enforced by stock rpcd**. The README says that, and says plainly that
+  the others cover far more of the router.
+- The Registry limits `description` to 100 characters, so `server.json` carries a shorter
+  version of the one-liner.

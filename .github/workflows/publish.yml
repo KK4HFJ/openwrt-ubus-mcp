@@ -1,0 +1,121 @@
+# Publish a release: the image to GHCR, the package to PyPI, then server.json to the MCP Registry.
+# By hand only (Actions tab or n8n's "run Actions workflow"); nothing here runs on a push or a tag.
+# The version comes from the package on main; the v<version> tag must exist, and that tagged commit is built.
+#
+# One-time setup on pypi.org: add a pending trusted publisher for project "openwrt-ubus-mcp", owner KK4HFJ,
+# repository openwrt-ubus-mcp, workflow publish.yml, environment "pypi". No API token is stored anywhere.
+# After the first GHCR push, make the package public (GitHub > Packages > openwrt-ubus-mcp > settings) before
+# the registry job: the MCP Registry reads the image's ownership label.
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Also publish server.json to the MCP Registry
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions agree (package, server.json, git tag)
+        id: v
+        run: |
+          py=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/openwrt_ubus_mcp/__init__.py)
+          sj=$(python3 -c "import json;d=json.load(open('server.json'));print(d['version']);assert all(p.get('version',d['version'])==d['version'] and (p['registryType']!='oci' or p['identifier'].endswith(':'+d['version'])) for p in d['packages'])")
+          echo "package $py, server.json $sj"
+          test -n "$py" && test "$py" = "$sj"
+          git ls-remote --exit-code --tags origin "refs/tags/v$py" >/dev/null || { echo "no tag v$py"; exit 1; }
+          echo "version=$py" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.check.outputs.version }}
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (amd64 and arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/kk4hfj/openwrt-ubus-mcp:${{ needs.check.outputs.version }}
+            ghcr.io/kk4hfj/openwrt-ubus-mcp:latest
+
+  pypi:
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.check.outputs.version }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test, then build
+        run: |
+          sudo apt-get install -y --no-install-recommends busybox
+          python -m pip install -e '.[test]' build
+          python -m pytest -q
+          python -m build
+      - name: Install the wheel and load the server
+        run: |
+          python -m venv /tmp/v
+          /tmp/v/bin/pip install dist/*.whl
+          cd /tmp && /tmp/v/bin/python -I -c "import openwrt_ubus_mcp.server, openwrt_ubus_mcp.writes"
+          /tmp/v/bin/openwrt-ubus-mcp --help >/dev/null
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  registry:
+    needs: [check, image, pypi]
+    if: inputs.registry
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.check.outputs.version }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base_url/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+      - name: Publish server.json
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

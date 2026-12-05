@@ -1,0 +1,88 @@
+# On every push and pull request: tests on Python 3.11-3.13 (including the router scripts under BusyBox ash),
+# ruff, the wheel and sdist, and the Docker image (built and checked, never pushed). Publishing is publish.yml.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get install -y --no-install-recommends busybox
+      - run: |
+          python -m pip install -e '.[test]'
+          python -m pytest -q
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: |
+          python -m pip install 'ruff>=0.8'
+          ruff check .
+          ruff format --check .
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Wheel and sdist, installed and loaded outside the checkout
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          python -m venv /tmp/v && /tmp/v/bin/pip install dist/*.whl
+          cd /tmp && /tmp/v/bin/python -I -c "import openwrt_ubus_mcp.server, openwrt_ubus_mcp.writes"
+          /tmp/v/bin/openwrt-ubus-mcp --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: openwrt-ubus-mcp:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: The image refuses to start without a password
+        run: |
+          set +e
+          out=$(docker run --rm -e MCP_TRANSPORT=stdio openwrt-ubus-mcp:ci 2>&1 </dev/null); rc=$?
+          echo "$out"
+          test $rc -ne 0 && echo "$out" | grep -q OPENWRT_PASSWORD
+      - name: Ownership label matches server.json
+        run: |
+          want=$(python3 -c "import json;print(json.load(open('server.json'))['name'])")
+          got=$(docker inspect -f '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' openwrt-ubus-mcp:ci)
+          echo "label $got, server.json $want"; test "$got" = "$want"

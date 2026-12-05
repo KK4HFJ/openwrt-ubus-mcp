@@ -52,9 +52,11 @@ class Settings:
     http_port: int = 8765
     bearer_token: str = ""
     allowed_hosts: list[str] = field(default_factory=list)
+    rollback_timeout: int = 30
+    settle: float = 5.0
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
+    def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         e = os.environ if env is None else env
         verify: bool | str = e.get("OPENWRT_VERIFY_TLS", "true")
         if verify.lower() in ("0", "false", "no"):
@@ -71,6 +73,8 @@ class Settings:
             http_port=int(e.get("MCP_HTTP_PORT", cls.http_port)),
             bearer_token=e.get("MCP_BEARER_TOKEN", ""),
             allowed_hosts=[h.strip() for h in e.get("MCP_HTTP_ALLOWED_HOSTS", "").split(",") if h.strip()],
+            rollback_timeout=int(e.get("OPENWRT_ROLLBACK_TIMEOUT", cls.rollback_timeout)),
+            settle=float(e.get("OPENWRT_SETTLE_SECONDS", cls.settle)),
         )
 
 
@@ -141,42 +145,65 @@ def build_server(client: UbusClient, writer: writes.Writer | None = None) -> MCP
         return await run(lambda: writes.static_lease_add(w, mac, ip, name, confirm))
 
     @write_tool
-    async def static_lease_remove(section: str | None = None, mac: str | None = None,
-                                  force: bool = False, confirm: bool = False) -> dict[str, Any]:
+    async def static_lease_remove(
+        section: str | None = None, mac: str | None = None, force: bool = False, confirm: bool = False
+    ) -> dict[str, Any]:
         """Remove a static lease, by section id (see uci_show dhcp) or by MAC. Only leases this server
         created are removed unless force=true."""
         return await run(lambda: writes.static_lease_remove(w, section, mac, force, confirm))
 
     @write_tool
-    async def port_forward_add(name: str, src_dport: str, dest_ip: str, dest_port: str | None = None,
-                               proto: str = "tcp udp", src: str = "wan", dest: str = "lan",
-                               enabled: bool = True, confirm: bool = False) -> dict[str, Any]:
+    async def port_forward_add(
+        name: str,
+        src_dport: str,
+        dest_ip: str,
+        dest_port: str | None = None,
+        proto: str = "tcp udp",
+        src: str = "wan",
+        dest: str = "lan",
+        enabled: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
         """Forward a port (or range like 8000-8010) from the src zone (default wan) to a LAN host.
         proto: tcp, udp or "tcp udp". dest_port defaults to src_dport."""
-        return await run(lambda: writes.port_forward_add(w, name, src_dport, dest_ip, dest_port, proto, src,
-                                                         dest, enabled, confirm))
+        return await run(
+            lambda: writes.port_forward_add(w, name, src_dport, dest_ip, dest_port, proto, src, dest, enabled, confirm)
+        )
 
     @write_tool
-    async def port_forward_remove(section: str | None = None, name: str | None = None,
-                                  force: bool = False, confirm: bool = False) -> dict[str, Any]:
+    async def port_forward_remove(
+        section: str | None = None, name: str | None = None, force: bool = False, confirm: bool = False
+    ) -> dict[str, Any]:
         """Remove a port forward, by section id or name. Only ones this server created unless force=true."""
         return await run(lambda: writes.port_forward_remove(w, section, name, force, confirm))
 
     @write_tool
-    async def firewall_rule_add(name: str, src: str, target: str = "ACCEPT", proto: str = "tcp udp",
-                                dest: str | None = None, dest_port: str | None = None,
-                                src_ip: str | None = None, dest_ip: str | None = None,
-                                family: str = "any", enabled: bool = True,
-                                confirm: bool = False) -> dict[str, Any]:
+    async def firewall_rule_add(
+        name: str,
+        src: str,
+        target: str = "ACCEPT",
+        proto: str = "tcp udp",
+        dest: str | None = None,
+        dest_port: str | None = None,
+        src_ip: str | None = None,
+        dest_ip: str | None = None,
+        family: str = "any",
+        enabled: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
         """Add a traffic rule. src/dest: zone names or "*" (dest omitted = traffic to the router
         itself). target: ACCEPT, REJECT or DROP. proto: tcp, udp, "tcp udp", icmp or all.
         family: ipv4, ipv6 or any."""
-        return await run(lambda: writes.firewall_rule_add(w, name, src, target, proto, dest, dest_port,
-                                                          src_ip, dest_ip, family, enabled, confirm))
+        return await run(
+            lambda: writes.firewall_rule_add(
+                w, name, src, target, proto, dest, dest_port, src_ip, dest_ip, family, enabled, confirm
+            )
+        )
 
     @write_tool
-    async def firewall_rule_remove(section: str | None = None, name: str | None = None,
-                                   force: bool = False, confirm: bool = False) -> dict[str, Any]:
+    async def firewall_rule_remove(
+        section: str | None = None, name: str | None = None, force: bool = False, confirm: bool = False
+    ) -> dict[str, Any]:
         """Remove a firewall rule, by section id or name. Only ones this server created unless force=true."""
         return await run(lambda: writes.firewall_rule_remove(w, section, name, force, confirm))
 
@@ -261,7 +288,11 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(secrets, a.log_level.upper())
 
     client = UbusClient(s.url, s.user, s.password, secrets=secrets, verify=s.verify_tls)
-    mcp = build_server(client)
+    try:
+        writer = writes.Writer(client, timeout=s.rollback_timeout, settle=s.settle)
+    except ValueError as e:
+        p.error(f"OPENWRT_ROLLBACK_TIMEOUT / OPENWRT_SETTLE_SECONDS: {e}")
+    mcp = build_server(client, writer)
 
     if s.transport == "stdio":
         mcp.run("stdio")
