@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 — 2026-12-05
+
+- Fixed: README images and links on PyPI. They were relative to the repository, which PyPI can't
+  resolve; they are now absolute URLs, and a test keeps them that way.
+
 ## 0.1.0 — 2026-12-05
 
 First release.

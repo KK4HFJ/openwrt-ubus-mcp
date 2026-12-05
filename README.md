@@ -11,7 +11,7 @@ reverts itself instead of locking you out. Wi-Fi keys and passwords are redacted
 anything leaves the server.
 
 Status: **v0.1.0**, December 2026. MIT licensed. The engineering notebook
-([docs/NOTEBOOK.md](docs/NOTEBOOK.md)) records how it was built and live-tested, including the
+([docs/NOTEBOOK.md](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md)) records how it was built and live-tested, including the
 rpcd behaviour the live tests uncovered.
 
 ## What it is, and what it isn't
@@ -29,7 +29,7 @@ purpose (see [Limits](#limits)). It is not affiliated with the OpenWrt project.
 1. **ubus only.** The server speaks rpcd's JSON-RPC over HTTP(S) at `/ubus`. There is no SSH
    session, no shell, and no `file` or `exec` call anywhere in the code.
 2. **The router enforces the limits.** The server logs in as its own rpcd user. The ACL
-   ([rpcd/acl.d/openwrt-ubus-mcp.json](rpcd/acl.d/openwrt-ubus-mcp.json)) allows a short list
+   ([rpcd/acl.d/openwrt-ubus-mcp.json](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/rpcd/acl.d/openwrt-ubus-mcp.json)) allows a short list
    of read calls, plus UCI writes to the `dhcp` and `firewall` configs only. A bug in this
    server, or a confused AI, can't widen that: rpcd refuses anything else. Without the write
    group the login is read-only.
@@ -51,12 +51,12 @@ purpose (see [Limits](#limits)). It is not affiliated with the OpenWrt project.
 
 | Before | Applied, not confirmed (+10 s) | Rolled back by the router (+45 s) |
 |---|---|---|
-| ![LuCI Traffic Rules before the test](docs/img/rollback-1-before.png) | ![The disabled test rule mcp:rollback-test at the bottom of the list](docs/img/rollback-2-present.png) | ![The same list after the router's rollback](docs/img/rollback-3-gone.png) |
+| ![LuCI Traffic Rules before the test](https://raw.githubusercontent.com/KK4HFJ/openwrt-ubus-mcp/main/docs/img/rollback-1-before.png) | ![The disabled test rule mcp:rollback-test at the bottom of the list](https://raw.githubusercontent.com/KK4HFJ/openwrt-ubus-mcp/main/docs/img/rollback-2-present.png) | ![The same list after the router's rollback](https://raw.githubusercontent.com/KK4HFJ/openwrt-ubus-mcp/main/docs/img/rollback-3-gone.png) |
 
 *The rollback test in LuCI's Traffic Rules. The server added a disabled rule, `mcp:rollback-test`,
 so it changed nothing, and deliberately didn't confirm it. The router removed it by itself 30 s
 after apply. The "before" and "after" images are byte-identical files.
-[More screenshots](docs/NOTEBOOK.md#2026-12-05-0734z--screenshot-run-all-three-sets-live).*
+[More screenshots](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md#2026-12-05-0734z--screenshot-run-all-three-sets-live).*
 
 ## Tools
 
@@ -110,12 +110,12 @@ Things that trip people up:
 
 To undo it, run `ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh`. It removes the
 login, the ACL and its `sysupgrade.conf` line, and lists any `mcp_*` entries still in `dhcp` or `firewall` so you can
-remove them too. If you'd rather set it up by hand, [rpcd/login.example](rpcd/login.example)
+remove them too. If you'd rather set it up by hand, [rpcd/login.example](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/rpcd/login.example)
 shows the login section.
 
 ## 2. Run the server
 
-Settings come from environment variables (see [example.env](example.env)):
+Settings come from environment variables (see [example.env](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/example.env)):
 
 | Variable | Default | |
 |---|---|---|
@@ -162,7 +162,7 @@ claude mcp add --transport http openwrt http://example-host:8765/mcp \
   --header "Authorization: Bearer your-long-random-token"
 ```
 
-[compose.yaml](compose.yaml) does the same from a `.env` file, with a read-only filesystem and
+[compose.yaml](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/compose.yaml) does the same from a `.env` file, with a read-only filesystem and
 no Linux capabilities. Bind to a private address (a VPN interface is ideal), never to `0.0.0.0`
 on an untrusted network. Make a token with `openssl rand -hex 32`.
 
@@ -207,8 +207,8 @@ Reports for other versions are welcome as issues.
 
 openwrt-ubus-mcp is meant to become the control layer of a small fleet console: many routers, staged
 rollouts that stop at the first failure, health monitoring, and token enrollment. That console is
-**planned, not built**. See the [executive summary](docs/roadmap/EXECUTIVE-SUMMARY.md) and the
-[whitepaper](docs/roadmap/WHITEPAPER.md).
+**planned, not built**. See the [executive summary](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/roadmap/EXECUTIVE-SUMMARY.md) and the
+[whitepaper](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/roadmap/WHITEPAPER.md).
 
 ## Development
 
@@ -226,4 +226,4 @@ router scripts are tested under BusyBox ash with a stand-in `uci`.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/LICENSE).

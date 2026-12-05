@@ -449,3 +449,14 @@ async def test_router_without_wifi(client: UbusClient, fake: FakeUbus) -> None:
     r = await tools.uci_show(client, "wireless")
     assert r["sections"] == [] and "no wireless config" in r["note"]
     assert (await tools.uci_show(client, "network"))["sections"]  # login and the rest still work
+
+
+def test_readme_links_work_off_github() -> None:
+    """The README is PyPI's long description, where repo-relative links and images break (0.1.0 did)."""
+    import re
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    targets = re.findall(r"\]\(([^)\s]+)\)", readme) + re.findall(r'src="([^"]+)"', readme)
+    relative = [t for t in targets if not re.match(r"(https?:|#|mailto:)", t)]
+    assert targets and not relative, f"use absolute URLs in README.md: {relative}"
