@@ -873,3 +873,45 @@ or skipped probe to leave the change unconfirmed. He agreed to be credited as kr
   `UNFINISHED at the 8 s deadline, last: connection refused` at +13.1 s, not confirmed. The router
   rolled it back by +31.7 s, and the rule was gone afterwards.
 - `live_check.py`: PASS.
+
+---
+
+## 2026-12-08 — A reverse proxy behind the lab router, and three things in the way
+
+Goal: put a reverse proxy (Traefik) on the Pi that runs this server, and reach it through the lab
+router, so that "make a connection to this new service" means one route on the proxy.
+
+**Why not on the router.** The lab router has 56 MB RAM (19 MB free) and 1.7 MB of free flash on a
+single-core MIPS CPU. Traefik is a ~100 MB binary. And this project's premise is that nothing is
+installed on the router.
+
+**The setup:**
+- Traefik in its own compose project on the Pi. It owns 80/443, reads routes from container labels
+  (shared `proxy` network) and from a watched folder of files, and has a `whoami` test page.
+- Wildcard DNS on the router: dnsmasq `address=/lab.internal/<pi>`, so `<anything>.lab.internal`
+  reaches Traefik from the lab LAN. `.internal` is the suffix reserved for this. It was applied
+  with the Writer flow (rollback armed, plus a probe on the Pi's port 80), but from a script: there
+  is no DNS tool yet.
+- Two port forwards, `mcp:traefik-http` and `mcp:traefik-https`, wan:80/443 → the Pi, made with
+  `port_forward_add`. Both probed and confirmed.
+
+**Three things in the way, each a likely reader question:**
+1. *Double NAT.* The lab router's WAN is a private DHCP address on the home network, so "port
+   forward" here means reachable from the home LAN, not the internet. For a lab that's ideal:
+   the home LAN stands in for the internet.
+2. *DNS rebind protection.* `whoami.<pi-ip>.sslip.io` didn't resolve on the lab LAN. OpenWrt's
+   dnsmasq drops public answers that point at private addresses (`rebind_protection 1`, the
+   default). Correct behaviour, and the reason for the wildcard entry.
+3. *A host firewall on the target.* The forwards were right, but nothing came back. A capture on
+   the Pi showed the SYNs arriving and never answered: an nftables table from an earlier project
+   allowed only a few ports on the Wi-Fi interface. It loaded through its own systemd unit, so the
+   `nftables` service looked inactive. Adding 80/443 fixed it; the table was then retired, since
+   every device now sits behind the lab router.
+
+**The lesson for this project.** Every probe passed, because they all ran *on the Pi*, and the
+host firewall only filtered traffic arriving from the network. That is the same boundary the
+README states: the checks only test paths the server's host can see. A forward to the server's own
+host is the case where that boundary is easiest to forget.
+
+**Ideas for 0.3.0 from this:** a wildcard/host DNS tool (dnsmasq `address`, under the same flow);
+`expose_service`; `exposed_ports`; close by disabling.
