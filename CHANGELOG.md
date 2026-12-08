@@ -2,6 +2,9 @@
 
 ## Unreleased (0.3.0)
 
+- New: `exposed_ports` (read, everyday login): what the upstream network can reach, from the firewall
+  config. Port forwards, rules accepting from WAN, and WAN zone policies, each marked `made_by_server`
+  or `openwrt_default`. Disabled entries are listed separately. Findings skip OpenWrt's default rules.
 - New: the admin override, a second rpcd login (`install.sh --admin`, user `mcp-admin`) with its own
   ACL group. The server offers its tools only while `OPENWRT_ADMIN_PASSWORD` is set, and the router
   refuses them to the everyday login either way.

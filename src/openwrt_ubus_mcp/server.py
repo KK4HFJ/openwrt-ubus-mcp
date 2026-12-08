@@ -154,6 +154,13 @@ def build_server(
         return await run(lambda: tools.firewall_config(client))
 
     @mcp.tool(annotations=READ_ONLY)
+    async def exposed_ports() -> dict[str, Any]:
+        """What the upstream (WAN) network can reach and why: port forwards, rules that accept from WAN,
+        and WAN zone policies, each marked made_by_server or not (LuCI/OpenWrt defaults). Disabled
+        forwards and rules are listed separately. Read from the firewall config, not scanned."""
+        return await run(lambda: tools.exposed_ports(client))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def uci_show(config: str) -> dict[str, Any]:
         """One UCI config as a list of sections. config: network, dhcp, firewall, system or wireless.
         Secret options (key, password, psk ...) are shown as ***."""

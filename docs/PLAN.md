@@ -85,8 +85,8 @@ router. The everyday login stays as narrow as it is; more power comes only throu
 - Redaction stays on for everything, including rpcd password hashes.
 
 ### Then
-- `exposed_ports` (read): everything reachable from WAN and why (forwards, WAN accept rules, zone
-  policy), each marked made-by-server or not.
+- ~~`exposed_ports`~~ done (unreleased): everything reachable from WAN and why (forwards, WAN accept
+  rules, zone policy), each marked made-by-server or OpenWrt default; disabled entries listed apart.
 - Enable/disable in place for forwards and rules (close without deleting; works on LuCI-made entries).
 - `expose_service` (write): static lease if needed + forward, one change, auto-probing
   `dest_ip:dest_port`.

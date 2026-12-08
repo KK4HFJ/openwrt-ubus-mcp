@@ -85,6 +85,8 @@ after apply. The "before" and "after" images are byte-identical files.
 | `port_forward_add` / `port_forward_remove` | port forwards (firewall `redirect`, DNAT) |
 | `firewall_rule_add` / `firewall_rule_remove` | traffic rules (ACCEPT, DROP or REJECT; IPv4, IPv6 or both) |
 
+| `exposed_ports` (read) | what the upstream network can reach and why: port forwards, rules accepting from WAN, WAN zone policies; marks what this server made and OpenWrt's defaults; lists disabled forwards and rules separately |
+
 | Admin override (only with the admin login, see below) | |
 |---|---|
 | `security_audit` | who can log in and how: root password set, SSH password logins and keys, Wi-Fi encryption, WPS and password length, the router's logins, management rules |

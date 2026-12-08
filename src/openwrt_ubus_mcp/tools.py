@@ -153,3 +153,138 @@ async def system_log(c: UbusClient, lines: int = 100, contains: str | None = Non
         "count": len(entries),
         "lines": [{"time": e.get("time"), "priority": e.get("priority"), "msg": e.get("msg")} for e in entries],
     }
+
+
+# -- exposed_ports -----------------------------------------------------------------------------
+
+UPSTREAM_NETWORKS = {"wan", "wan6"}
+OWNED_PREFIX = "mcp_"  # writes.PREFIX: sections this server created
+# Rules OpenWrt ships in /etc/config/firewall. Open by design: DHCP, ping, IPv6 housekeeping, IPsec pass-through.
+OPENWRT_DEFAULT_RULES = {
+    "Allow-DHCP-Renew",
+    "Allow-Ping",
+    "Allow-IGMP",
+    "Allow-DHCPv6",
+    "Allow-MLD",
+    "Allow-ICMPv6-Input",
+    "Allow-ICMPv6-Forward",
+    "Allow-IPSec-ESP",
+    "Allow-ISAKMP",
+}
+
+
+def _as_list(v: Any) -> list[str]:
+    if v is None:
+        return []
+    return [str(x) for x in v] if isinstance(v, list) else str(v).split()
+
+
+def _enabled(o: dict[str, Any]) -> bool:
+    return str(o.get("enabled", "1")).lower() not in ("0", "off", "no", "false")
+
+
+def _upstream_zones(zones: list[dict[str, Any]]) -> set[str]:
+    """Zones facing the upstream network: named wan, covering the wan/wan6 interfaces, or masquerading."""
+    out = set()
+    for z in zones:
+        o = z["options"]
+        name = o.get("name")
+        if name and (name == "wan" or set(_as_list(o.get("network"))) & UPSTREAM_NETWORKS or o.get("masq") == "1"):
+            out.add(name)
+    return out
+
+
+def _rule_dest(o: dict[str, Any]) -> str:
+    if not o.get("dest"):
+        return "router"
+    if o.get("dest_ip"):
+        return f"forwarded to {o['dest_ip']}"
+    return "forwarded to any zone" if o["dest"] == "*" else f"forwarded to zone {o['dest']}"
+
+
+def _entry(s: dict[str, Any], kind: str, **kw: Any) -> dict[str, Any]:
+    o = s["options"]
+    e: dict[str, Any] = {"kind": kind, "section": s["section"], "name": o.get("name")}
+    e.update({k: v for k, v in kw.items() if v is not None})
+    if o.get("src_ip"):
+        e["only_from"] = o["src_ip"]
+    if o.get("family") and o["family"] != "any":
+        e["family"] = o["family"]
+    e["made_by_server"] = str(s["section"]).startswith(OWNED_PREFIX)
+    return e
+
+
+async def exposed_ports(c: UbusClient) -> dict[str, Any]:
+    """What the upstream network can reach, according to the firewall config: port forwards, rules
+    that accept from upstream, and upstream zone policies. Open entries first, then disabled ones."""
+    secs = _sections(await _uci_get(c, "firewall"))
+    zones = [s for s in secs if s["type"] == "zone"]
+    up = _upstream_zones(zones)
+
+    def from_up(o: dict[str, Any]) -> bool:
+        return o.get("src") == "*" or o.get("src") in up
+
+    open_, closed, findings = [], [], []
+    for z in zones:
+        o = z["options"]
+        if o.get("name") not in up:
+            continue
+        if o.get("input") == "ACCEPT":
+            findings.append(
+                f"zone {o['name']!r} accepts all input: every service on the router is reachable from upstream"
+            )
+            open_.append(_entry(z, "zone_policy", proto="all", port="all", to="router"))
+        if o.get("forward") == "ACCEPT":
+            findings.append(f"zone {o['name']!r} forwards everything it receives")
+            open_.append(_entry(z, "zone_policy", proto="all", port="all", to="forwarded"))
+
+    for s in secs:
+        o, t = s["options"], s["type"]
+        if t == "forwarding" and o.get("src") in up:
+            findings.append(
+                f"forwarding {o['src']} → {o.get('dest')}: upstream can open connections into {o.get('dest')}"
+            )
+            open_.append(_entry(s, "zone_forwarding", proto="all", port="all", to=f"zone {o.get('dest')}"))
+            continue
+        if t == "redirect" and from_up(o) and o.get("target", "DNAT") == "DNAT":
+            dest = o.get("dest_ip") or "router"
+            e = _entry(
+                s,
+                "port_forward",
+                proto=o.get("proto", "tcp udp"),
+                port=o.get("src_dport") or "all",
+                to=f"{dest}:{o.get('dest_port') or o.get('src_dport') or 'same'}",
+            )
+        elif t == "rule" and from_up(o) and o.get("target") == "ACCEPT":
+            proto = o.get("proto", "tcp udp")
+            e = _entry(
+                s,
+                "rule",
+                proto=proto,
+                port=o.get("dest_port") or ("all" if set(proto.split()) & {"tcp", "udp", "all"} else "—"),
+                to=_rule_dest(o),
+                icmp_type=o.get("icmp_type"),
+            )
+            if o.get("name") in OPENWRT_DEFAULT_RULES:
+                e["openwrt_default"] = True
+        else:
+            continue
+        if _enabled(o):
+            open_.append(e)
+            if e["kind"] == "port_forward" or (
+                e["kind"] == "rule" and not e.get("openwrt_default") and e["port"] in ("all", "22", "80", "443")
+            ):
+                findings.append(f"{e['name'] or e['section']}: {e['proto']} {e['port']} → {e['to']}")
+        else:
+            closed.append(e)
+
+    return {
+        "upstream_zones": sorted(up),
+        "findings": findings,
+        "open": open_,
+        "disabled": closed,
+        "note": (
+            "From the router's firewall config, not a scan from outside. Whatever sits upstream (another "
+            "router's NAT and firewall) also decides what really arrives."
+        ),
+    }

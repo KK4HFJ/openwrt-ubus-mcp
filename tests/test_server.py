@@ -271,6 +271,7 @@ async def test_system_log_lines_and_filter(client: UbusClient, fake: FakeUbus) -
 
 READ_TOOLS = [
     "router_info",
+    "exposed_ports",
     "interfaces",
     "dhcp_leases",
     "wifi_status",
