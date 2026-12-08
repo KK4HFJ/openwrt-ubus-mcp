@@ -896,9 +896,11 @@ installed on the router.
   `port_forward_add`. Both probed and confirmed.
 
 **Three things in the way, each a likely reader question:**
-1. *Double NAT.* The lab router's WAN is a private DHCP address on the home network, so "port
-   forward" here means reachable from the home LAN, not the internet. For a lab that's ideal:
-   the home LAN stands in for the internet.
+1. *Double NAT.* The lab router's WAN is a private DHCP address on an upstream network (here, a
+   corporate one), so "port forward" means reachable from that network, not the internet. For
+   testing that's useful: a laptop on the upstream network plays the outside reader. It also means
+   a forward exposes lab services to everyone on that network, so the forwards stay **disabled**
+   (`enabled 0`) except during a test, and are disabled again after.
 2. *DNS rebind protection.* `whoami.<pi-ip>.sslip.io` didn't resolve on the lab LAN. OpenWrt's
    dnsmasq drops public answers that point at private addresses (`rebind_protection 1`, the
    default). Correct behaviour, and the reason for the wildcard entry.
