@@ -87,8 +87,9 @@ async def test_acl_refusal_relogs_once_then_raises(client: UbusClient, fake: Fak
 
 
 async def test_uci_config_outside_acl_is_refused(client: UbusClient) -> None:
-    with pytest.raises(UbusAccessDenied):
+    with pytest.raises(UbusError) as e:
         await client.call("uci", "get", {"config": "rpcd"})
+    assert e.value.code == 6
 
 
 async def test_wrong_password() -> None:

@@ -387,14 +387,15 @@ class FakeUbus:
         return self.acl, self.uci_read, self.uci_write
 
     def _uci_write(self, rid: Any, sid: str, method: str, args: dict[str, Any]) -> httpx.Response:
-        denied = {"code": -32002, "message": "Access denied"}
         config = args.get("config")
         _, uci_read, uci_write = self._perms(self.sessions[sid])
+        # A method the ACL grants, on a config it doesn't: rpcd answers ubus status 6 (permission
+        # denied), not the JSON-RPC access error (seen live on OpenWrt 25.12, 8 Dec 2026).
         if method in ("add", "set", "delete", "revert") and config not in uci_write:
-            return self._reply(rid, error=denied)
+            return self._reply(rid, [6])
         if method == "changes":
             if config not in uci_read:
-                return self._reply(rid, error=denied)
+                return self._reply(rid, [6])
             return self._reply(rid, [0, {"changes": self._changes(sid, config)}])
         ops = self.staged.setdefault(sid, [])
         if method == "add":
@@ -487,7 +488,7 @@ class FakeUbus:
         if obj == "uci" and method == "get":
             config = args.get("config")
             if config not in uci_read:
-                return self._reply(rid, error=denied)
+                return self._reply(rid, [6])
             if config not in self.committed:
                 return self._reply(rid, [4])
             return self._reply(rid, [0, {"values": self.view(session, config)}])
@@ -495,7 +496,7 @@ class FakeUbus:
             return self._uci_write(rid, session, method, args)
         if obj == "file" and method == "stat":
             if args.get("path") != AUTHORIZED_KEYS:  # the ACL grants this one path only
-                return self._reply(rid, error=denied)
+                return self._reply(rid, [6])
             if self.authorized_keys_size is None:
                 return self._reply(rid, [4])
             size = self.authorized_keys_size

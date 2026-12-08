@@ -11,7 +11,7 @@ from fake_ubus import ALL_SECRETS, PASSWORD, USER, WIFI_KEY, FakeUbus
 
 from openwrt_ubus_mcp import writes
 from openwrt_ubus_mcp.server import build_server
-from openwrt_ubus_mcp.ubus import UbusAccessDenied, UbusClient, UbusError
+from openwrt_ubus_mcp.ubus import UbusClient, UbusError
 from openwrt_ubus_mcp.writes import InvalidInput, Writer
 
 URL = "http://192.168.1.1/ubus"
@@ -57,8 +57,9 @@ def nothing_staged(fake: FakeUbus) -> bool:
 
 @pytest.mark.parametrize("config", ["network", "wireless", "system", "rpcd"])
 async def test_writes_outside_dhcp_firewall_are_refused(client: UbusClient, config: str) -> None:
-    with pytest.raises(UbusAccessDenied):
+    with pytest.raises(UbusError) as e:
         await client.call("uci", "set", {"config": config, "section": "lan", "values": {"proto": "dhcp"}})
+    assert e.value.code == 6  # permission denied, as rpcd answers (live, 2026-12-08)
 
 
 async def test_read_only_login_refuses_all_writes(fake: FakeUbus) -> None:

@@ -82,8 +82,9 @@ def test_settings_read_the_admin_login() -> None:
 
 @pytest.mark.parametrize("config", ["dropbear", "rpcd"])
 async def test_the_everyday_login_cannot_read_admin_configs(everyday: UbusClient, config: str) -> None:
-    with pytest.raises(UbusAccessDenied):
+    with pytest.raises(UbusError) as e:
         await everyday.call("uci", "get", {"config": config})
+    assert e.value.code == 6  # permission denied: uci get is allowed, this config isn't
 
 
 async def test_the_everyday_login_cannot_use_admin_tools(everyday: UbusClient, fake: FakeUbus) -> None:
@@ -98,8 +99,11 @@ async def test_the_everyday_login_cannot_use_admin_tools(everyday: UbusClient, f
 
 
 async def test_admin_file_access_is_one_path(admin_client: UbusClient) -> None:
-    with pytest.raises(UbusAccessDenied):
+    with pytest.raises(UbusError) as e:
         await admin_client.call("file", "stat", {"path": "/etc/shadow"})
+    assert e.value.code == 6
+    with pytest.raises(UbusAccessDenied):  # and no read at all, not even of the one path
+        await admin_client.call("file", "read", {"path": admin.AUTHORIZED_KEYS})
 
 
 async def test_switched_off_admin_login_cannot_log_in(fake: FakeUbus, admin_client: UbusClient) -> None:
