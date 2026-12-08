@@ -17,7 +17,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import __version__, tools, writes
+from . import __version__, admin, tools, writes
 from .probes import PROBE_DEADLINE, parse_targets
 from .redact import ScrubFilter, SecretStore, clean
 from .ubus import UbusClient, UbusError
@@ -58,6 +58,8 @@ class Settings:
     settle: float = 5.0
     probes: str = ""
     probe_deadline: float = PROBE_DEADLINE
+    admin_user: str = "mcp-admin"
+    admin_password: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -81,10 +83,30 @@ class Settings:
             settle=float(e.get("OPENWRT_SETTLE_SECONDS", cls.settle)),
             probes=e.get("OPENWRT_PROBES", ""),
             probe_deadline=float(e.get("OPENWRT_PROBE_DEADLINE", cls.probe_deadline)),
+            admin_user=e.get("OPENWRT_ADMIN_USER", cls.admin_user),
+            admin_password=e.get("OPENWRT_ADMIN_PASSWORD", ""),
         )
 
 
-def build_server(client: UbusClient, writer: writes.Writer | None = None) -> MCPServer:
+@dataclass
+class AdminTools:
+    """The admin override: writers on the separate admin login. ``wifi`` waits longer after apply."""
+
+    writer: writes.Writer
+    wifi: writes.Writer
+
+
+def admin_tools(client: UbusClient, everyday: writes.Writer, timeout: int, settle: float) -> AdminTools:
+    w = writes.Writer(client, timeout=timeout, settle=settle)
+    wifi = writes.Writer(client, timeout=timeout, settle=admin.WIFI_SETTLE)
+    # One change at a time across every login: the router keeps only one pending rollback.
+    w._lock = wifi._lock = everyday._lock
+    return AdminTools(w, wifi)
+
+
+def build_server(
+    client: UbusClient, writer: writes.Writer | None = None, admin_override: AdminTools | None = None
+) -> MCPServer:
     mcp = MCPServer("openwrt-ubus-mcp", version=__version__, instructions=INSTRUCTIONS)
     w = writer or writes.Writer(client)
 
@@ -218,6 +240,30 @@ def build_server(client: UbusClient, writer: writes.Writer | None = None) -> MCP
         """UCI changes this server has staged but not applied (normally none: every tool cleans up)."""
         return await run(lambda: writes.pending_changes(w))
 
+    # -- the admin override: only with the separate admin login --------------------------------
+    if admin_override is not None:
+        ao = admin_override
+
+        @mcp.tool(annotations=READ_ONLY)
+        async def security_audit() -> dict[str, Any]:
+            """Admin override. Who can log in to the router, and how: whether root has a password, SSH
+            password logins and keys, Wi-Fi encryption, WPS and password length (never the password),
+            the router's logins and their access, and the management allow/block rules. Findings first,
+            most severe first. Reads only."""
+            return await run(lambda: admin.security_audit(ao.writer.c))
+
+        @write_tool
+        async def ssh_key_only(confirm: bool = False) -> dict[str, Any]:
+            """Admin override. Turn SSH password logins off (key-only), for root too. Refused when no SSH
+            key is installed, so it can't lock SSH out."""
+            return await run(lambda: admin.ssh_key_only(ao.writer, confirm))
+
+        @write_tool
+        async def wifi_harden(confirm: bool = False) -> dict[str, Any]:
+            """Admin override. Move WPA2 access points to WPA2/WPA3 mixed (WPA2-only devices keep working)
+            and turn WPS off. Never changes a Wi-Fi password. The radio restarts."""
+            return await run(lambda: admin.wifi_harden(ao.wifi, confirm))
+
     return mcp
 
 
@@ -304,7 +350,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ValueError as e:
         p.error(f"OPENWRT_ROLLBACK_TIMEOUT / OPENWRT_SETTLE_SECONDS / OPENWRT_PROBES / OPENWRT_PROBE_DEADLINE: {e}")
-    mcp = build_server(client, writer)
+    override = None
+    if s.admin_password:
+        # The admin override: a second login, with its own password, sharing the secret store.
+        admin_client = UbusClient(s.url, s.admin_user, s.admin_password, secrets=secrets, verify=s.verify_tls)
+        override = admin_tools(admin_client, writer, s.rollback_timeout, s.settle)
+        log.warning("admin override ON: security_audit, ssh_key_only and wifi_harden are offered (as %s)", s.admin_user)
+    mcp = build_server(client, writer, override)
 
     if s.transport == "stdio":
         mcp.run("stdio")

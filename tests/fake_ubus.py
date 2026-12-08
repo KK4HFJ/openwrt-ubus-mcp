@@ -20,7 +20,11 @@ PASSWORD = "fake-mcp-login-pw-123"
 WIFI_KEY = "Fake-WiFi-Key-Do-Not-Leak-42"
 GUEST_SAE = "Fake-SAE-Guest-Passphrase-77"
 WG_PRIVATE = "FAKEwgPrivateKeyAAAAAAAAAAAAAAAAAAAAAAAAAA="
-ALL_SECRETS = [WIFI_KEY, GUEST_SAE, WG_PRIVATE, PASSWORD]
+ADMIN_USER = "mcp-admin"
+ADMIN_PASSWORD = "fake-admin-login-pw-456"
+ROOT_PASSWORD = "fake-root-pw-789"
+ADMIN_HASH = "$1$fake$AdminHashDoNotLeak"
+ALL_SECRETS = [WIFI_KEY, GUEST_SAE, WG_PRIVATE, PASSWORD, ADMIN_PASSWORD, ROOT_PASSWORD, ADMIN_HASH]
 
 READ_ACL = {
     "system": {"board", "info"},
@@ -37,6 +41,12 @@ UCI_READ = {"network", "dhcp", "firewall", "system", "wireless"}
 WRITE_METHODS = {"add", "set", "delete", "changes", "revert", "apply", "confirm", "rollback"}
 UCI_WRITE = {"dhcp", "firewall"}
 FULL_ACL = {**READ_ACL, "uci": READ_ACL["uci"] | WRITE_METHODS}
+
+# The admin login (install.sh --admin): read + write + the admin group.
+ADMIN_ACL = {**FULL_ACL, "file": {"stat"}}
+ADMIN_UCI_READ = UCI_READ | {"dropbear", "rpcd"}
+ADMIN_UCI_WRITE = UCI_WRITE | {"dropbear", "wireless"}
+AUTHORIZED_KEYS = "/etc/dropbear/authorized_keys"
 
 
 def _sec(sname: str, typ: str, idx: int, /, *, anon: bool = False, **opts: Any) -> dict[str, Any]:
@@ -135,6 +145,34 @@ UCI: dict[str, dict[str, Any]] = {
     },
     "system": {
         "cfg01": _sec("cfg01", "system", 0, anon=True, hostname="OpenWrt", timezone="UTC"),
+    },
+    # OpenWrt's defaults: password logins allowed, on every interface.
+    "dropbear": {
+        "main": _sec("main", "dropbear", 0, PasswordAuth="on", RootPasswordAuth="on", Port="22"),
+    },
+    "rpcd": {
+        "cfg01": _sec("cfg01", "rpcd", 0, anon=True, socket="/var/run/ubus/ubus.sock", timeout="30"),
+        "cfg02": _sec("cfg02", "login", 1, anon=True, username="root", password="$p$root", read=["*"], write=["*"]),
+        "cfg03": _sec(
+            "cfg03",
+            "login",
+            2,
+            anon=True,
+            username=USER,
+            password="$1$fake$EverydayHash",
+            read=["openwrt-ubus-mcp-read"],
+            write=["openwrt-ubus-mcp-write"],
+        ),
+        "cfg04": _sec(
+            "cfg04",
+            "login",
+            3,
+            anon=True,
+            username=ADMIN_USER,
+            password=ADMIN_HASH,
+            read=["openwrt-ubus-mcp-read", "openwrt-ubus-mcp-admin"],
+            write=["openwrt-ubus-mcp-write", "openwrt-ubus-mcp-admin"],
+        ),
     },
 }
 
@@ -259,6 +297,10 @@ class FakeUbus:
         self.acl = FULL_ACL if acl is None else acl
         self.uci_read = UCI_READ if uci_read is None else uci_read
         self.uci_write = UCI_WRITE if uci_write is None else uci_write
+        # The separate admin login (install.sh --admin), and root (used only by the empty-password check).
+        self.admin_password: str | None = ADMIN_PASSWORD
+        self.root_password = ROOT_PASSWORD
+        self.authorized_keys_size: int | None = None  # None: the file doesn't exist
         # The router's saved config, and each session's staged changes (rpcd keeps them per session).
         self.committed: dict[str, dict[str, Any]] = copy.deepcopy(UCI)
         self.staged: dict[str, list[tuple[Any, ...]]] = {}
@@ -268,7 +310,7 @@ class FakeUbus:
         self.rollbacks_fired = 0
         self.fail: set[tuple[str, str]] = set()  # (obj, method) to fail with ubus status 9
         self._anon = itertools.count(0x100)
-        self.sessions: set[str] = set()
+        self.sessions: dict[str, str] = {}  # session id -> username
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.logins = 0
         self.requests: list[bytes] = []
@@ -337,13 +379,21 @@ class FakeUbus:
                 out.append(["remove", op[2]])
         return out
 
+    def _perms(self, user: str) -> tuple[dict[str, set[str]], set[str], set[str]]:
+        if user == ADMIN_USER:
+            return ADMIN_ACL, ADMIN_UCI_READ, ADMIN_UCI_WRITE
+        if user == "root":
+            return {}, set(), set()
+        return self.acl, self.uci_read, self.uci_write
+
     def _uci_write(self, rid: Any, sid: str, method: str, args: dict[str, Any]) -> httpx.Response:
         denied = {"code": -32002, "message": "Access denied"}
         config = args.get("config")
-        if method in ("add", "set", "delete", "revert") and config not in self.uci_write:
+        _, uci_read, uci_write = self._perms(self.sessions[sid])
+        if method in ("add", "set", "delete", "revert") and config not in uci_write:
             return self._reply(rid, error=denied)
         if method == "changes":
-            if config not in self.uci_read:
+            if config not in uci_read:
                 return self._reply(rid, error=denied)
             return self._reply(rid, [0, {"changes": self._changes(sid, config)}])
         ops = self.staged.setdefault(sid, [])
@@ -418,28 +468,38 @@ class FakeUbus:
 
         if (obj, method) == ("session", "login"):
             self.logins += 1
-            if args.get("username") == USER and args.get("password") == PASSWORD:
+            accounts = {USER: PASSWORD, ADMIN_USER: self.admin_password, "root": self.root_password}
+            user = args.get("username")
+            if user in accounts and accounts[user] is not None and args.get("password") == accounts[user]:
                 sid = f"{next(self._ids):032x}"
-                self.sessions.add(sid)
+                self.sessions[sid] = user
                 return self._reply(rid, [0, {"ubus_rpc_session": sid, "timeout": 300, "expires": 300}])
             return self._reply(rid, [6])
 
         self._tick()
         if session not in self.sessions:
             return self._reply(rid, error=denied)
-        if method not in self.acl.get(obj, set()):
+        acl, uci_read, _ = self._perms(self.sessions[session])
+        if method not in acl.get(obj, set()):
             return self._reply(rid, error=denied)
         if (obj, method) in self.fail:
             return self._reply(rid, [9])
         if obj == "uci" and method == "get":
             config = args.get("config")
-            if config not in self.uci_read:
+            if config not in uci_read:
                 return self._reply(rid, error=denied)
             if config not in self.committed:
                 return self._reply(rid, [4])
             return self._reply(rid, [0, {"values": self.view(session, config)}])
         if obj == "uci" and method in WRITE_METHODS:
             return self._uci_write(rid, session, method, args)
+        if obj == "file" and method == "stat":
+            if args.get("path") != AUTHORIZED_KEYS:  # the ACL grants this one path only
+                return self._reply(rid, error=denied)
+            if self.authorized_keys_size is None:
+                return self._reply(rid, [4])
+            size = self.authorized_keys_size
+            return self._reply(rid, [0, {"path": AUTHORIZED_KEYS, "type": "file", "size": size, "mode": 33152}])
         if obj == "iwinfo" and method in ("info", "assoclist") and args.get("device") != "phy0-ap0":
             return self._reply(rid, [4])
         if obj == "log" and method == "read":

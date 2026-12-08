@@ -22,5 +22,24 @@
 			},
 			"uci": [ "dhcp", "firewall" ]
 		}
+	},
+	"openwrt-ubus-mcp-admin": {
+		"description": "openwrt-ubus-mcp admin override: audit and harden SSH and Wi-Fi (only for the separate admin login)",
+		"read": {
+			"ubus": {
+				"uci": [ "get", "changes" ],
+				"file": [ "stat" ]
+			},
+			"uci": [ "dropbear", "rpcd" ],
+			"file": {
+				"/etc/dropbear/authorized_keys": [ "list" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"uci": [ "set", "changes", "revert", "apply", "confirm", "rollback" ]
+			},
+			"uci": [ "dropbear", "wireless" ]
+		}
 	}
 }

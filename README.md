@@ -30,7 +30,9 @@ purpose (see [Limits](#limits)). It is not affiliated with the OpenWrt project.
 ## The safety model
 
 1. **ubus only.** The server speaks rpcd's JSON-RPC over HTTP(S) at `/ubus`. There is no SSH
-   session, no shell, and no `file` or `exec` call anywhere in the code.
+   session, no shell, and no `exec` call anywhere in the code. The one `file` call is the admin
+   override's `stat` of `/etc/dropbear/authorized_keys`, to learn whether SSH keys exist; the ACL
+   allows that one path, and the content is never read.
 2. **The router enforces the limits.** The server logs in as its own rpcd user. The ACL
    ([rpcd/acl.d/openwrt-ubus-mcp.json](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/rpcd/acl.d/openwrt-ubus-mcp.json)) allows a short list
    of read calls, plus UCI writes to the `dhcp` and `firewall` configs only. A bug in this
@@ -83,6 +85,12 @@ after apply. The "before" and "after" images are byte-identical files.
 | `port_forward_add` / `port_forward_remove` | port forwards (firewall `redirect`, DNAT) |
 | `firewall_rule_add` / `firewall_rule_remove` | traffic rules (ACCEPT, DROP or REJECT; IPv4, IPv6 or both) |
 
+| Admin override (only with the admin login, see below) | |
+|---|---|
+| `security_audit` | who can log in and how: root password set, SSH password logins and keys, Wi-Fi encryption, WPS and password length, the router's logins, management rules |
+| `ssh_key_only` | SSH password logins off; refused when no key is installed |
+| `wifi_harden` | WPA2 → WPA2/WPA3 mixed, WPS off; never changes a Wi-Fi password |
+
 Inputs are checked before anything is staged: MAC addresses, hostnames, port ranges and zones.
 A lease's IP must be inside the LAN subnet (not the network, broadcast or router address), and
 its MAC, IP and name must not already be in use.
@@ -106,6 +114,18 @@ It also lists the ACL file in `/etc/sysupgrade.conf`. A firmware upgrade keeps `
 (the login) but not files added under `/usr/share`, so without that line the login would survive
 an upgrade with no permissions at all. Tested with real upgrades: with the line the ACL is kept;
 without it, it is lost.
+
+**The admin override.** The everyday login can't read SSH or login settings, or change Wi-Fi.
+For that there is a second, separate login with the `openwrt-ubus-mcp-admin` group:
+
+```
+ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh --admin       # creates mcp-admin, its own password
+ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh --user mcp-admin   # switches it off again
+```
+
+The server offers the admin tools only while `OPENWRT_ADMIN_PASSWORD` is set. That makes two
+keys: your setting decides whether the tools exist, and the router decides whether they work.
+Removing the admin login leaves the everyday login and the ACL in place.
 
 Things that trip people up:
 - `scp -O` is needed because OpenWrt's dropbear has no SFTP server.
@@ -132,6 +152,8 @@ Settings come from environment variables (see [example.env](https://github.com/K
 | `OPENWRT_SETTLE_SECONDS` | `5` | wait after apply before the check (0 to 20) |
 | `OPENWRT_PROBES` | | optional `host:port` targets that must still connect before a change is confirmed; see [Connectivity probes](#connectivity-probes) |
 | `OPENWRT_PROBE_DEADLINE` | `8` | seconds for the whole probe set, not per target |
+| `OPENWRT_ADMIN_PASSWORD` | | set only while you want the admin override (the `mcp-admin` login's password) |
+| `OPENWRT_ADMIN_USER` | `mcp-admin` | |
 | `MCP_TRANSPORT` | `stdio` | or `http` (streamable HTTP) |
 | `MCP_HTTP_BIND` / `MCP_HTTP_PORT` | `127.0.0.1` / `8765` | HTTP only |
 | `MCP_BEARER_TOKEN` | | required for HTTP |

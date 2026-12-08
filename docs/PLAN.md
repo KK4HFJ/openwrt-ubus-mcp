@@ -49,3 +49,45 @@ ACL group `openwrt-ubus-mcp-write`: `uci` write on `dhcp` and `firewall` only, p
 ## Release (later, Steve's OK only)
 - gitleaks on every push; Docker image; PyPI; MCP Registry entry.
 - No real addresses, hostnames, Tailscale details, tokens or hashes in the repo, ever.
+
+## 0.3.0: admin override, and "connect this / close this" in one request
+
+Goal (Steve, 2026-12-08): say "make a connection to this new service", "close this port" or
+"make sure no one can log in to the router but us", and have it done without logging in to the
+router. The everyday login stays as narrow as it is; more power comes only through a switch that
+**the router enforces**.
+
+### Admin override (build first)
+- **The switch is a second rpcd login**, `mcp-admin`, with its own password and the ACL group
+  `openwrt-ubus-mcp-admin`. `install.sh --admin` creates or updates it (on top of read + write);
+  `uninstall.sh --user mcp-admin` removes it. The everyday `mcp` login never gets the admin group.
+- **Server side:** admin tools exist only when `OPENWRT_ADMIN_PASSWORD` is set (user
+  `OPENWRT_ADMIN_USER`, default `mcp-admin`). Unset means the tools aren't registered at all, and
+  even if they were, rpcd would refuse them: two keys, and the router holds the real one.
+- `uninstall.sh` removes the shared ACL file only when no login still uses an openwrt-ubus-mcp
+  group, so switching admin off never strips the everyday login.
+- Admin ACL: read `uci` dropbear and rpcd; `file stat` on `/etc/dropbear/authorized_keys` only
+  (the one `file` call in the project: it learns whether keys exist, never their content);
+  write `uci` dropbear and wireless.
+- **Tools**
+  - `security_audit` (read): root password set (an empty-password root login is tried and must
+    fail), SSH (password login, root password login, interface, authorized keys present), Wi-Fi
+    (encryption, WPS, password length: never the value), rpcd logins and their groups, and who can
+    reach router management (WAN rules, lan allow/block rules). Findings with a severity each.
+  - `ssh_key_only` (write): PasswordAuth and RootPasswordAuth off on every dropbear instance.
+    Refused when no authorized keys exist, so it can't lock SSH out.
+  - `wifi_harden` (write): WPA2 → WPA2/WPA3 mixed (`sae-mixed`) and WPS off, per AP interface.
+    Kept mixed so WPA2-only devices (the Pi, ESP32s) stay connected. A longer settle, since the
+    radio restarts; if the server's host loses Wi-Fi the check fails and the router rolls back.
+- **Not in the first version:** changing the root password (`luci setPassword` is not UCI, so it
+  has no rollback) and changing the Wi-Fi password (the server's host is on that Wi-Fi). Both need
+  their own design.
+- Redaction stays on for everything, including rpcd password hashes.
+
+### Then
+- `exposed_ports` (read): everything reachable from WAN and why (forwards, WAN accept rules, zone
+  policy), each marked made-by-server or not.
+- Enable/disable in place for forwards and rules (close without deleting; works on LuCI-made entries).
+- `expose_service` (write): static lease if needed + forward, one change, auto-probing
+  `dest_ip:dest_port`.
+- A DNS tool for dnsmasq `address` entries (e.g. the `*.lab.internal` wildcard).

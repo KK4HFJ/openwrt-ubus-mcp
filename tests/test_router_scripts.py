@@ -285,3 +285,50 @@ def test_uninstall_removes_only_our_sysupgrade_line(router: dict) -> None:
     assert router["conf"].stat().st_mode & 0o777 == 0o640  # rewritten in place
     assert not (router["tmp"] / "sysupgrade.conf.tmp").exists()
     assert run(router, "uninstall.sh").returncode == 0  # and again, with nothing to remove
+
+
+# -- the admin override switch ----------------------------------------------------------------
+
+
+def test_install_admin_makes_a_separate_admin_login(router: dict) -> None:
+    assert run(router, "install.sh", "--write", stdin=PW).returncode == 0
+    r = run(router, "install.sh", "--admin", stdin="a-different-admin-password-99\n")
+    assert r.returncode == 0, r.stderr
+    assert "added rpcd login mcp-admin" in r.stdout and "admin" in r.stdout
+    [admin] = logins(router, "mcp-admin")
+    assert admin["read"] == ["openwrt-ubus-mcp-read", "openwrt-ubus-mcp-admin"]
+    assert admin["write"] == ["openwrt-ubus-mcp-write", "openwrt-ubus-mcp-admin"]
+    # The everyday login is untouched, and never gets the admin group.
+    [everyday] = logins(router)
+    assert everyday["read"] == ["openwrt-ubus-mcp-read"] and everyday["write"] == ["openwrt-ubus-mcp-write"]
+    assert everyday["password"] != admin["password"]
+    # Again: still one admin login.
+    assert run(router, "install.sh", "--admin", stdin="a-different-admin-password-99\n").returncode == 0
+    assert len(logins(router, "mcp-admin")) == 1
+
+
+def test_switching_admin_off_keeps_the_everyday_login_and_the_acl(router: dict) -> None:
+    assert run(router, "install.sh", "--write", stdin=PW).returncode == 0
+    assert run(router, "install.sh", "--admin", stdin=PW).returncode == 0
+    r = run(router, "uninstall.sh", "--user", "mcp-admin")
+    assert r.returncode == 0, r.stderr
+    assert logins(router, "mcp-admin") == [] and len(logins(router)) == 1
+    assert "kept the ACL" in r.stdout
+    assert (router["acl"] / "openwrt-ubus-mcp.json").exists()
+    assert "openwrt-ubus-mcp.json" in router["conf"].read_text()
+    # Removing the last login does remove the ACL.
+    r = run(router, "uninstall.sh")
+    assert r.returncode == 0 and "removed the ACL" in r.stdout
+    assert not (router["acl"] / "openwrt-ubus-mcp.json").exists()
+
+
+def test_the_acl_admin_group_is_narrow() -> None:
+    acl = json.loads((ROOT / "rpcd/acl.d/openwrt-ubus-mcp.json").read_text())
+    admin = acl["openwrt-ubus-mcp-admin"]
+    assert admin["read"]["ubus"]["file"] == ["stat"]  # the one file call: stat, on one path
+    assert admin["read"]["file"] == {"/etc/dropbear/authorized_keys": ["list"]}
+    assert set(admin["write"]["uci"]) == {"dropbear", "wireless"}
+    for group in acl.values():  # no exec, no rc, no shell anywhere
+        for part in ("read", "write"):
+            assert not {"exec", "rc"} & set(group.get(part, {}).get("ubus", {}))
+    assert "file" not in acl["openwrt-ubus-mcp-read"]["read"]["ubus"]

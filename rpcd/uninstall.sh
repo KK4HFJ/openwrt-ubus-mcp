@@ -3,6 +3,8 @@
 #
 #   ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh [--user NAME]
 #
+# The ACL file is removed only when no remaining login uses an openwrt-ubus-mcp group, so removing the admin
+# login (--user mcp-admin, the admin override's off switch) leaves the everyday login working.
 # Entries the server made (sections named mcp_* in dhcp and firewall) are left alone; it lists them so you can
 # remove them in LuCI or with the server's own remove tools first. Restarting rpcd logs everyone out of LuCI.
 set -eu
@@ -24,8 +26,14 @@ for s in $SECTIONS; do uci delete "rpcd.$s"; n=$((n + 1)); done
 echo "removed $n rpcd login(s) named $USER_NAME"
 ACL=${OPENWRT_MCP_ACL_DIR:-/usr/share/rpcd/acl.d}/openwrt-ubus-mcp.json
 SYSUPGRADE_CONF=${OPENWRT_MCP_SYSUPGRADE_CONF:-/etc/sysupgrade.conf}
-rm -f "$ACL" && echo "removed the ACL"
-if [ -f "$SYSUPGRADE_CONF" ] && grep -qxF "$ACL" "$SYSUPGRADE_CONF"; then
+if uci -q -X show rpcd | grep -qE "^rpcd\.[^.]+\.(read|write)=.*'openwrt-ubus-mcp-"; then
+	echo "kept the ACL: another login still uses it"
+	KEEP_ACL=1
+else
+	rm -f "$ACL" && echo "removed the ACL"
+	KEEP_ACL=0
+fi
+if [ "$KEEP_ACL" = 0 ] && [ -f "$SYSUPGRADE_CONF" ] && grep -qxF "$ACL" "$SYSUPGRADE_CONF"; then
 	# rewrite in place (cat >, not mv) so the file keeps its owner and mode
 	grep -vxF "$ACL" "$SYSUPGRADE_CONF" > "$SYSUPGRADE_CONF.tmp" || true
 	cat "$SYSUPGRADE_CONF.tmp" > "$SYSUPGRADE_CONF" && rm -f "$SYSUPGRADE_CONF.tmp"

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (0.3.0)
+
+- New: the admin override, a second rpcd login (`install.sh --admin`, user `mcp-admin`) with its own
+  ACL group. The server offers its tools only while `OPENWRT_ADMIN_PASSWORD` is set, and the router
+  refuses them to the everyday login either way.
+  - `security_audit`: root password set, SSH password logins and keys, Wi-Fi encryption, WPS and
+    password length (never the password), the router's logins, management rules.
+  - `ssh_key_only`: SSH password logins off, refused when no key is installed.
+  - `wifi_harden`: WPA2 → WPA2/WPA3 mixed and WPS off, with a longer settle for the radio restart.
+- Fixed: `uninstall.sh` removed the shared ACL file whenever it removed a login. It now keeps it while
+  another login still uses it, so removing `mcp-admin` leaves the everyday login working.
+
 ## 0.2.0 — 2026-12-08
 
 - New: optional connectivity probes (`OPENWRT_PROBES`). After the fresh-login check, the server

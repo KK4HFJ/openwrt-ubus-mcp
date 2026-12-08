@@ -4,28 +4,39 @@
 #   scp -O -r rpcd root@192.168.1.1:/tmp/
 #   ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh            # read-only login
 #   ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh --write    # also the write tools
+#   ssh -t root@192.168.1.1 sh /tmp/rpcd/install.sh --admin    # the separate admin login (mcp-admin)
+#
+# --admin is the admin override switch: a second login, mcp-admin, with read, write and the admin group
+# (audit and harden SSH and Wi-Fi). Give the server its password (OPENWRT_ADMIN_PASSWORD) only while you
+# want the admin tools; remove the login with uninstall.sh --user mcp-admin to switch the override off.
 #
 # The password is asked for (or read from stdin when it isn't a terminal) and stored only as a hash made with
 # uhttpd -m. Running it again updates the same login: there is always exactly one login with this username.
 # Restarting rpcd logs everyone out of LuCI; log in again afterwards.
 set -eu
 
-USER_NAME=mcp
+USER_NAME=
+USER_GIVEN=0
 WRITE=0
+ADMIN=0
 ACL_NAME=openwrt-ubus-mcp.json
 ACL_DIR=${OPENWRT_MCP_ACL_DIR:-/usr/share/rpcd/acl.d}
 SYSUPGRADE_CONF=${OPENWRT_MCP_SYSUPGRADE_CONF:-/etc/sysupgrade.conf}
 
-usage() { echo "usage: $0 [--write] [--user NAME]" >&2; exit 2; }
+usage() { echo "usage: $0 [--write | --admin] [--user NAME]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--write) WRITE=1 ;;
-		--user) [ $# -ge 2 ] || usage; USER_NAME=$2; shift ;;
+		--admin) ADMIN=1; WRITE=1 ;;
+		--user) [ $# -ge 2 ] || usage; USER_NAME=$2; USER_GIVEN=1; shift ;;
 		-h|--help) usage ;;
 		*) usage ;;
 	esac
 	shift
 done
+if [ "$USER_GIVEN" = 0 ]; then
+	if [ "$ADMIN" = 1 ]; then USER_NAME=mcp-admin; else USER_NAME=mcp; fi
+fi
 case "$USER_NAME" in ''|*[!A-Za-z0-9_-]*) echo "the user name may only use letters, digits, - and _" >&2; exit 2 ;; esac
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -77,7 +88,12 @@ uci set "rpcd.$KEEP.password=$HASH"
 uci -q delete "rpcd.$KEEP.read" || true
 uci -q delete "rpcd.$KEEP.write" || true
 uci add_list "rpcd.$KEEP.read=openwrt-ubus-mcp-read"
-if [ "$WRITE" = 1 ]; then
+if [ "$ADMIN" = 1 ]; then
+	uci add_list "rpcd.$KEEP.write=openwrt-ubus-mcp-write"
+	uci add_list "rpcd.$KEEP.read=openwrt-ubus-mcp-admin"
+	uci add_list "rpcd.$KEEP.write=openwrt-ubus-mcp-admin"
+	echo "access: read, write and admin (audit and harden SSH and Wi-Fi)"
+elif [ "$WRITE" = 1 ]; then
 	uci add_list "rpcd.$KEEP.write=openwrt-ubus-mcp-write"
 	echo "access: read and write (static leases, port forwards, firewall rules)"
 else
