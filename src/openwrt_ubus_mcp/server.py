@@ -218,6 +218,34 @@ def build_server(
         return await run(lambda: writes.port_forward_remove(w, section, name, force, confirm))
 
     @write_tool
+    async def port_forward_set_enabled(
+        enabled: bool,
+        section: str | None = None,
+        name: str | None = None,
+        names: list[str] | None = None,
+        force: bool = False,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Turn port forwards on or off in place, without deleting them (open for a test, close after).
+        Pick by section id, name, or names (several go in one change, so they open or close together).
+        Only ones this server created unless force=true (needed for LuCI-made forwards)."""
+        return await run(lambda: writes.port_forward_set_enabled(w, enabled, section, name, names, force, confirm))
+
+    @write_tool
+    async def firewall_rule_set_enabled(
+        enabled: bool,
+        section: str | None = None,
+        name: str | None = None,
+        names: list[str] | None = None,
+        force: bool = False,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Turn firewall rules on or off in place, without deleting them. Pick by section id, name, or
+        names (one change for all). Only ones this server created unless force=true (OpenWrt's default
+        rules and LuCI-made ones)."""
+        return await run(lambda: writes.firewall_rule_set_enabled(w, enabled, section, name, names, force, confirm))
+
+    @write_tool
     async def firewall_rule_add(
         name: str,
         src: str,

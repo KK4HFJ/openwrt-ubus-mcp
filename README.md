@@ -84,6 +84,7 @@ after apply. The "before" and "after" images are byte-identical files.
 | `static_lease_add` / `static_lease_remove` | DHCP static leases (MAC, IPv4 address in the LAN subnet, hostname) |
 | `port_forward_add` / `port_forward_remove` | port forwards (firewall `redirect`, DNAT) |
 | `firewall_rule_add` / `firewall_rule_remove` | traffic rules (ACCEPT, DROP or REJECT; IPv4, IPv6 or both) |
+| `port_forward_set_enabled` / `firewall_rule_set_enabled` | turn forwards or rules on and off in place, nothing deleted; several in one change (e.g. open 80 and 443 together for a test, close them after); LuCI-made ones need `force=true` |
 
 | `exposed_ports` (read) | what the upstream network can reach and why: port forwards, rules accepting from WAN, WAN zone policies; marks what this server made and OpenWrt's defaults; lists disabled forwards and rules separately |
 

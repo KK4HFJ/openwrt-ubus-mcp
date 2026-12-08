@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased (0.3.0)
+## Unreleased (0.3.0, planned for 2026-12-15)
 
+- New: `port_forward_set_enabled` and `firewall_rule_set_enabled`. Turn entries on or off through the
+  `enabled` option, so nothing is deleted and turning one back on restores it exactly. `names` takes
+  several, applied as one change with one rollback window. Entries already in the wanted state are left
+  alone (`no_change`). Ones this server didn't make (LuCI, OpenWrt defaults) need `force=true`.
 - New: `exposed_ports` (read, everyday login): what the upstream network can reach, from the firewall
   config. Port forwards, rules accepting from WAN, and WAN zone policies, each marked `made_by_server`
   or `openwrt_default`. Disabled entries are listed separately. Findings skip OpenWrt's default rules.

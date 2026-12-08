@@ -288,6 +288,8 @@ WRITE_TOOLS = [
     "port_forward_remove",
     "firewall_rule_add",
     "firewall_rule_remove",
+    "port_forward_set_enabled",
+    "firewall_rule_set_enabled",
 ]
 
 

@@ -52,6 +52,12 @@ ACL group `openwrt-ubus-mcp-write`: `uci` write on `dhcp` and `firewall` only, p
 
 ## 0.3.0: admin override, and "connect this / close this" in one request
 
+Schedule (Steve, 2026-12-08): **0.3.0 ships Tuesday 2026-12-15, 0.4.0 Tuesday 2026-12-22**. Work happens on the
+`0.3.0` branch; `main` doesn't change before then.
+
+- 0.3.0: the admin override, `exposed_ports`, enable/disable in place, README for key-only SSH, notebook.
+- 0.4.0: `expose_service`, the DNS tool.
+
 Goal (Steve, 2026-12-08): say "make a connection to this new service", "close this port" or
 "make sure no one can log in to the router but us", and have it done without logging in to the
 router. The everyday login stays as narrow as it is; more power comes only through a switch that
@@ -87,7 +93,8 @@ router. The everyday login stays as narrow as it is; more power comes only throu
 ### Then
 - ~~`exposed_ports`~~ done (unreleased): everything reachable from WAN and why (forwards, WAN accept
   rules, zone policy), each marked made-by-server or OpenWrt default; disabled entries listed apart.
-- Enable/disable in place for forwards and rules (close without deleting; works on LuCI-made entries).
+- ~~Enable/disable in place~~ done (branch 0.3.0): `port_forward_set_enabled`, `firewall_rule_set_enabled`;
+  several in one change; LuCI-made entries need `force=true`.
 - `expose_service` (write): static lease if needed + forward, one change, auto-probing
   `dest_ip:dest_port`.
 - A DNS tool for dnsmasq `address` entries (e.g. the `*.lab.internal` wildcard).

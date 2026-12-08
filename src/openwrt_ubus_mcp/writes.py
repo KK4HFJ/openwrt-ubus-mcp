@@ -412,11 +412,11 @@ def _find(values: dict[str, dict[str, Any]], typ: str, section: str | None, name
     raise InvalidInput("give section (from uci_show) or name")
 
 
-def _guard(section: str, force: bool) -> None:
+def _guard(section: str, force: bool, verb: str = "remove it") -> None:
     if not section.startswith(PREFIX) and not force:
         raise InvalidInput(
             f"section {section!r} wasn't made by this server (its id doesn't start with {PREFIX!r}); "
-            "pass force=true to remove it anyway"
+            f"pass force=true to {verb} anyway"
         )
 
 
@@ -468,6 +468,79 @@ async def _remove(
         return {"section": sec, "removing": old}
 
     return await w.run((config,), f"remove {what} {sec}", stage, confirm)
+
+
+def _is_enabled(sec: dict[str, Any]) -> bool:
+    return str(sec.get("enabled", "1")).lower() not in ("0", "off", "no", "false")
+
+
+async def _set_enabled(
+    w: Writer,
+    typ: str,
+    what: str,
+    section: str | None,
+    name: str | None,
+    names: list[str] | None,
+    enabled: bool,
+    force: bool,
+    confirm: bool,
+) -> dict[str, Any]:
+    """Turn firewall sections on or off in place (the ``enabled`` option): nothing is deleted, and turning one
+    back on restores it exactly. Several at once go in one apply, so they open or close together."""
+    c = w.c
+    values = await uci_values(c, "firewall")
+    picks: list[str] = []
+    if section or name:
+        picks.append(_find(values, typ, section, name))
+    for n in names or []:
+        picks.append(_find(values, typ, n if SECTION_RE.match(n) and n in values else None, n))
+    if not picks:
+        raise InvalidInput("give section, name, or names")
+    picks = list(dict.fromkeys(picks))
+    state = "on" if enabled else "off"
+    for sec in picks:
+        _guard(sec, force, f"turn it {state}")
+    todo = [sec for sec in picks if _is_enabled(values[sec]) != enabled]
+    if not todo:
+        names_ = ", ".join(str(values[sec].get("name") or sec) for sec in picks)
+        return {"status": "no_change", "summary": f"{what}: already {state}: {names_}"}
+
+    async def stage(session: str) -> dict[str, Any]:
+        for sec in todo:
+            await c.call_in(
+                session,
+                "uci",
+                "set",
+                {"config": "firewall", "section": sec, "values": {"enabled": "1" if enabled else "0"}},
+            )
+        return {"turning_" + state: {sec: values[sec].get("name") for sec in todo}}
+
+    labels = ", ".join(str(values[sec].get("name") or sec) for sec in todo)
+    return await w.run(("firewall",), f"{what} {state}: {labels}", stage, confirm)
+
+
+async def port_forward_set_enabled(
+    w: Writer,
+    enabled: bool,
+    section: str | None = None,
+    name: str | None = None,
+    names: list[str] | None = None,
+    force: bool = False,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    return await _set_enabled(w, "redirect", "port forward", section, name, names, enabled, force, confirm)
+
+
+async def firewall_rule_set_enabled(
+    w: Writer,
+    enabled: bool,
+    section: str | None = None,
+    name: str | None = None,
+    names: list[str] | None = None,
+    force: bool = False,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    return await _set_enabled(w, "rule", "firewall rule", section, name, names, enabled, force, confirm)
 
 
 async def static_lease_remove(
