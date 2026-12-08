@@ -118,6 +118,7 @@ async def test_switched_off_admin_login_cannot_log_in(fake: FakeUbus, admin_clie
 async def test_audit_on_defaults(admin_client: UbusClient) -> None:
     r = await admin.security_audit(admin_client)
     assert r["root_password_set"] is True and r["ssh_keys_installed"] is False
+    assert "ssh_keys_note" not in r
     assert r["ssh"] == [
         {
             "instance": "main",
@@ -162,6 +163,7 @@ async def test_audit_sees_keys_and_mgmt_rules(admin_client: UbusClient, fake: Fa
     }
     r = await admin.security_audit(admin_client)
     assert r["ssh_keys_installed"] is True
+    assert "ed25519" in r["ssh_keys_note"] and "real key login" in r["ssh_keys_note"]
     assert r["management_rules"] == [{"rule": "mcp:mgmt-block-ssh", "src_ip": None, "port": "22", "target": "REJECT"}]
     assert not any("every lab device" in f["finding"] for f in r["findings"])
 

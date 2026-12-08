@@ -155,12 +155,19 @@ async def security_audit(c: UbusClient) -> dict[str, Any]:
         "findings": findings,
         "root_password_set": root,
         "ssh_keys_installed": keys,
+        **({"ssh_keys_note": KEYS_UNVERIFIED} if keys else {}),
         "ssh": ssh,
         "wifi": wifi,
         "logins": logins,
         "management_rules": mgmt,
     }
 
+
+KEYS_UNVERIFIED = (
+    "the audit sees only that the key file isn't empty. It can't read the keys, so it can't tell their "
+    "types or whether this router's dropbear accepts them (small-flash builds skip ed25519 keys silently). "
+    "Only a real key login proves a key works."
+)
 
 KEY_LOGIN_UNTESTED = (
     "log in with your key first (ssh root@<router>, no password asked), then pass key_login_tested=true. "
