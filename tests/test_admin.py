@@ -194,10 +194,10 @@ async def test_audit_output_never_carries_a_secret(everyday: UbusClient, admin_c
 
 async def test_ssh_key_only_refuses_without_keys(aw: Writer, fake: FakeUbus) -> None:
     with pytest.raises(InvalidInput, match="lock SSH out"):
-        await admin.ssh_key_only(aw, confirm=True)
+        await admin.ssh_key_only(aw, confirm=True, key_login_tested=True)
     fake.authorized_keys_size = 0  # an empty file is no better
     with pytest.raises(InvalidInput):
-        await admin.ssh_key_only(aw, confirm=True)
+        await admin.ssh_key_only(aw, confirm=True, key_login_tested=True)
     assert "apply" not in uci_methods(fake)
 
 
@@ -206,11 +206,21 @@ async def test_ssh_key_only_preview_then_apply(aw: Writer, fake: FakeUbus) -> No
     before = copy.deepcopy(fake.committed["dropbear"])
     r = await admin.ssh_key_only(aw)
     assert r["status"] == "preview" and fake.committed["dropbear"] == before
-    r = await admin.ssh_key_only(aw, confirm=True)
+    assert "key_login_tested=true" in r["note"]
+    r = await admin.ssh_key_only(aw, confirm=True, key_login_tested=True)
     assert r["status"] == "applied", r
     main = fake.committed["dropbear"]["main"]
     assert (main["PasswordAuth"], main["RootPasswordAuth"]) == ("off", "off")
     assert "new one with your key" in r["note"]
+
+
+async def test_ssh_key_only_needs_a_tested_key_login(aw: Writer, fake: FakeUbus) -> None:
+    # Seen live: a key file the router can't use (ed25519 on a small-flash dropbear). Existing isn't enough.
+    fake.authorized_keys_size = 97
+    with pytest.raises(InvalidInput, match="ed25519"):
+        await admin.ssh_key_only(aw, confirm=True)
+    assert "apply" not in uci_methods(fake)
+    assert fake.committed["dropbear"]["main"]["PasswordAuth"] == "on"
 
 
 # -- wifi_harden -------------------------------------------------------------------------------

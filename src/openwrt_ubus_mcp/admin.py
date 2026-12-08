@@ -83,7 +83,7 @@ async def security_audit(c: UbusClient) -> dict[str, Any]:
         ssh.append(inst)
         if inst["enabled"] and inst["password_login"]:
             if keys:
-                fix = "ssh_key_only turns password login off (keys are installed)"
+                fix = "log in with your key to prove the router takes it, then ssh_key_only"
             else:
                 fix = "add your SSH key in LuCI (System → Administration → SSH-Keys), then ssh_key_only"
             findings.append(_find("warning", f"SSH {name} accepts password logins", fix))
@@ -158,8 +158,18 @@ async def security_audit(c: UbusClient) -> dict[str, Any]:
     }
 
 
-async def ssh_key_only(w: Writer, confirm: bool = False) -> dict[str, Any]:
+KEY_LOGIN_UNTESTED = (
+    "log in with your key first (ssh root@<router>, no password asked), then pass key_login_tested=true. "
+    "A key file existing isn't enough: the router may not take the key's type. Small-flash OpenWrt builds "
+    "leave ed25519 out of dropbear and skip such keys silently; RSA works everywhere. The rollback can't "
+    "catch an SSH lockout: its check logs in over ubus, not SSH."
+)
+
+
+async def ssh_key_only(w: Writer, confirm: bool = False, key_login_tested: bool = False) -> dict[str, Any]:
     c = w.c
+    if confirm and not key_login_tested:
+        raise InvalidInput(KEY_LOGIN_UNTESTED)
     keys = await authorized_keys(c)
     if not keys:
         raise InvalidInput(
@@ -181,10 +191,16 @@ async def ssh_key_only(w: Writer, confirm: bool = False) -> dict[str, Any]:
         return {"instances": instances}
 
     r = await w.run(("dropbear",), "SSH: key-only (password logins off)", stage, confirm)
-    r["note"] = (
-        "The check after apply logs in over ubus, not SSH. Before closing your current SSH session, "
-        "open a new one with your key to be sure it works."
-    )
+    if r.get("status") == "preview":
+        r["note"] = (
+            "To apply: confirm=true and key_login_tested=true, after a key login has just worked. "
+            + (KEY_LOGIN_UNTESTED.split(". ", 1)[1])
+        )
+    else:
+        r["note"] = (
+            "The check after apply logs in over ubus, not SSH. Before closing your current SSH session, "
+            "open a new one with your key to be sure it works. LuCI stays the way back in."
+        )
     return r
 
 

@@ -253,10 +253,11 @@ def build_server(
             return await run(lambda: admin.security_audit(ao.writer.c))
 
         @write_tool
-        async def ssh_key_only(confirm: bool = False) -> dict[str, Any]:
+        async def ssh_key_only(confirm: bool = False, key_login_tested: bool = False) -> dict[str, Any]:
             """Admin override. Turn SSH password logins off (key-only), for root too. Refused when no SSH
-            key is installed, so it can't lock SSH out."""
-            return await run(lambda: admin.ssh_key_only(ao.writer, confirm))
+            key is installed. Applying also needs key_login_tested=true: the user has just logged in with
+            a key and no password. Ask them; never assume it (the router may not accept the key's type)."""
+            return await run(lambda: admin.ssh_key_only(ao.writer, confirm, key_login_tested))
 
         @write_tool
         async def wifi_harden(confirm: bool = False) -> dict[str, Any]:

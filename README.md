@@ -88,7 +88,7 @@ after apply. The "before" and "after" images are byte-identical files.
 | Admin override (only with the admin login, see below) | |
 |---|---|
 | `security_audit` | who can log in and how: root password set, SSH password logins and keys, Wi-Fi encryption, WPS and password length, the router's logins, management rules |
-| `ssh_key_only` | SSH password logins off; refused when no key is installed |
+| `ssh_key_only` | SSH password logins off; refused when no key is installed, and applies only after you confirm a key login just worked (small-flash builds of dropbear skip ed25519 keys silently; RSA works) |
 | `wifi_harden` | WPA2 → WPA2/WPA3 mixed, WPS off; never changes a Wi-Fi password |
 
 Inputs are checked before anything is staged: MAC addresses, hostnames, port ranges and zones.

@@ -7,7 +7,9 @@
   refuses them to the everyday login either way.
   - `security_audit`: root password set, SSH password logins and keys, Wi-Fi encryption, WPS and
     password length (never the password), the router's logins, management rules.
-  - `ssh_key_only`: SSH password logins off, refused when no key is installed.
+  - `ssh_key_only`: SSH password logins off. Refused when no key is installed, and applies only with
+    `key_login_tested=true`: a key file can exist that the router won't take (seen live: ed25519 on a
+    small-flash dropbear build), and the rollback can't catch an SSH lockout.
   - `wifi_harden`: WPA2 → WPA2/WPA3 mixed and WPS off, with a longer settle for the radio restart.
 - Fixed: `uninstall.sh` removed the shared ACL file whenever it removed a login. It now keeps it while
   another login still uses it, so removing `mcp-admin` leaves the everyday login working.
