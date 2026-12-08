@@ -22,6 +22,10 @@ AUTHORIZED_KEYS = "/etc/dropbear/authorized_keys"
 WEAK_WIFI_LEN = 12  # below this, a WPA passphrase is guessable offline from one captured handshake
 HARDENED_ENC = "sae-mixed"  # WPA2 + WPA3: WPA3 where the device can, WPA2-only devices keep working
 WIFI_SETTLE = 12.0  # the radio restarts; the server's host may be on that Wi-Fi
+# Seen live (2026-12-08): the Pi, itself on that Wi-Fi, answered on check 3 of 3 at +23 s. More tries
+# and a longer rollback window, so a slow reconnect isn't mistaken for a broken change.
+WIFI_TIMEOUT = 60
+WIFI_CHECKS = 10
 
 
 def _on(v: Any, default: bool = True) -> bool:

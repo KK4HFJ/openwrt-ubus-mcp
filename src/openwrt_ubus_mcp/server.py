@@ -98,7 +98,12 @@ class AdminTools:
 
 def admin_tools(client: UbusClient, everyday: writes.Writer, timeout: int, settle: float) -> AdminTools:
     w = writes.Writer(client, timeout=timeout, settle=settle)
-    wifi = writes.Writer(client, timeout=timeout, settle=admin.WIFI_SETTLE)
+    wifi = writes.Writer(
+        client,
+        timeout=max(timeout, admin.WIFI_TIMEOUT),
+        settle=admin.WIFI_SETTLE,
+        check_attempts=admin.WIFI_CHECKS,
+    )
     # One change at a time across every login: the router keeps only one pending rollback.
     w._lock = wifi._lock = everyday._lock
     return AdminTools(w, wifi)

@@ -252,4 +252,7 @@ async def test_wifi_harden_rolls_back_if_the_server_loses_the_router(admin_clien
 def test_the_wifi_writer_fits_the_rollback_window(admin_client: UbusClient, everyday: UbusClient) -> None:
     ao = admin_tools(admin_client, Writer(everyday), 30, 5)
     assert ao.wifi.settle == admin.WIFI_SETTLE and ao.writer.settle == 5
+    assert ao.wifi.timeout == 60 and ao.wifi.check_attempts == admin.WIFI_CHECKS
+    # the checks run until at least +35 s; the Pi came back at +23 s live
+    assert ao.wifi.settle + (ao.wifi.check_attempts - 1) * ao.wifi.check_interval >= 35
     assert ao.writer._lock is ao.wifi._lock  # one change at a time across logins
