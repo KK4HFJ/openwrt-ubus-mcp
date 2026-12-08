@@ -12,7 +12,7 @@ confirmed only after a fresh login proves the router still answers, so a bad fir
 reverts itself instead of locking you out. Wi-Fi keys and passwords are redacted before
 anything leaves the server.
 
-Status: **v0.2.0**, December 2026, on [PyPI](https://pypi.org/project/openwrt-ubus-mcp/), GHCR and the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.KK4HFJ/openwrt-ubus-mcp). MIT licensed. The engineering notebook
+Status: **v0.3.0**, December 2026, on [PyPI](https://pypi.org/project/openwrt-ubus-mcp/), GHCR and the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.KK4HFJ/openwrt-ubus-mcp). MIT licensed. The engineering notebook
 ([docs/NOTEBOOK.md](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md)) records how it was built and live-tested, including the
 rpcd behaviour the live tests uncovered. The story behind it, in plain words: [Letting Claude manage my OpenWrt router, without giving
 it the keys](https://kk4hfj.com/blog/openwrt-ubus-mcp).
@@ -176,7 +176,7 @@ Settings come from environment variables (see [example.env](https://github.com/K
 | `MCP_TRANSPORT` | `stdio` | or `http` (streamable HTTP) |
 | `MCP_HTTP_BIND` / `MCP_HTTP_PORT` | `127.0.0.1` / `8765` | HTTP only |
 | `MCP_BEARER_TOKEN` | | required for HTTP |
-| `MCP_HTTP_ALLOWED_HOSTS` | | extra Host names accepted over HTTP, e.g. `example-host` |
+| `MCP_HTTP_ALLOWED_HOSTS` | | extra Host names accepted over HTTP, comma-separated. A bare name (`example-host`) matches with or without a port; `name:port` matches exactly |
 
 ### Connectivity probes
 
@@ -239,6 +239,35 @@ claude mcp add --transport http openwrt http://example-host:8765/mcp \
 [compose.yaml](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/compose.yaml) does the same from a `.env` file, with a read-only filesystem and
 no Linux capabilities. Bind to a private address (a VPN interface is ideal), never to `0.0.0.0`
 on an untrusted network. Make a token with `openssl rand -hex 32`.
+
+### Behind a reverse proxy
+
+To give the server a name on your LAN (Traefik, Caddy, nginx), keep it off the network and let the
+proxy be the only way in:
+
+- Bind it to an address only the proxy can reach. With Docker host networking and a proxy in a
+  container, that is the Docker bridge address, e.g. `MCP_HTTP_BIND=172.17.0.1`. With a proxy on the
+  host itself, `127.0.0.1`.
+- Set `MCP_HTTP_ALLOWED_HOSTS` to the public name, e.g. `router-mcp.lan.example`. The proxy passes
+  that Host header on, usually without a port; a bare name in the list accepts that.
+- Point the proxy at the bind address. Traefik, file provider:
+
+```yaml
+http:
+  routers:
+    router-mcp:
+      rule: Host(`router-mcp.lan.example`)
+      service: router-mcp
+  services:
+    router-mcp:
+      loadBalancer:
+        servers:
+          - url: http://172.17.0.1:8765
+```
+
+The bearer token still guards every request, so the proxy needs no auth of its own. Serve it over
+https if anything untrusted shares that network. Every request carries the token, and plain http on a
+shared network exposes it.
 
 ## How it compares
 

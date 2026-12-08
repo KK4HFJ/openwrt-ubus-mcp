@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased (0.3.0, planned for 2026-12-15)
+## 0.3.0 — 2026-12-15
 
+- Fixed: over HTTP, a bare name in `MCP_HTTP_ALLOWED_HOSTS` now matches a Host header with no port.
+  Behind a reverse proxy on port 80/443 the proxy sends `name`, not `name:port`, and the server refused it
+  (421). `name:port` entries still match exactly. The README has a new "Behind a reverse proxy" section.
+- `security_audit` adds `ssh_keys_note` when keys are installed: it can see only that the key file isn't
+  empty, not the key types or whether dropbear accepts them. Only a real key login proves a key works.
 - New: `port_forward_set_enabled` and `firewall_rule_set_enabled`. Turn entries on or off through the
   `enabled` option, so nothing is deleted and turning one back on restores it exactly. `names` takes
   several, applied as one change with one rollback window. Entries already in the wanted state are left
