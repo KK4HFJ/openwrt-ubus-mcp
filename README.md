@@ -130,11 +130,27 @@ The server offers the admin tools only while `OPENWRT_ADMIN_PASSWORD` is set. Th
 keys: your setting decides whether the tools exist, and the router decides whether they work.
 Removing the admin login leaves the everyday login and the ACL in place.
 
+Keep `OPENWRT_ADMIN_PASSWORD` empty day to day. Set it for an audit or hardening session, restart
+the server, and clear it again afterwards, so an everyday request can't reach the admin tools.
+
+**After `ssh_key_only`, the router's SSH takes keys only**, so these `scp`/`ssh` commands must run
+from a machine whose key is installed (LuCI: System → Administration → SSH-Keys). LuCI still accepts
+root's password, which is the way back in if the key is lost. Before applying it, log in once with
+the key and no password; the tool asks you to confirm that (`key_login_tested=true`), because its
+rollback check logs in over ubus and can't notice an SSH lockout.
+
 Things that trip people up:
 - `scp -O` is needed because OpenWrt's dropbear has no SFTP server.
 - Copy to `/tmp/` as shown, not to a named folder: when the target folder already exists, a
   second `scp -r` puts the files one level deeper and you'd run the old copy.
 - The installer restarts rpcd, which logs everyone out of LuCI. Just log in again.
+- **An ed25519 key that the router silently ignores.** Builds for small-flash devices can leave
+  ed25519 out of dropbear. The key is installed correctly, but login still asks for root's
+  password, and `ssh -v` shows `Offering public key: … ED25519` with no `Server accepts key`. A
+  router that presents an RSA host key on first connect is the hint. Use an RSA key
+  (`ssh-keygen -t rsa -b 3072`), which every build accepts.
+- Don't install a router key for the machine that runs this server. The server never needs SSH, and
+  a root key there would give anything running on it a full root shell on the router.
 
 To undo it, run `ssh root@192.168.1.1 sh /tmp/rpcd/uninstall.sh`. It removes the
 login, the ACL and its `sysupgrade.conf` line, and lists any `mcp_*` entries still in `dhcp` or `firewall` so you can
@@ -259,7 +275,7 @@ suit you better.
 
 | OpenWrt | Result |
 |---|---|
-| 25.12.6 | Tested live on a real router: `install.sh`, every read tool, adding and removing a lease, a port forward and a rule, and the forced rollback (4 runs). |
+| 25.12.6 | Tested live on a real router: `install.sh`, every read tool, adding and removing a lease, a port forward and a rule, and the forced rollback (4 runs). 0.3.0: `install.sh --admin`, the ACL boundaries of both logins, `security_audit`, `ssh_key_only` and `wifi_harden` applied, `exposed_ports`, and an enable/disable preview. |
 | 24.10.8 | Tested in a KVM virtual machine (the official armsr-armv8 image, no Wi-Fi): `install.sh` (twice, with one login left), every read tool, adding and removing a lease, and the forced rollback. rpcd behaves the same as on 25.12. |
 
 Reports for other versions are welcome as issues.

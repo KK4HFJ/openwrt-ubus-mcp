@@ -917,3 +917,61 @@ host is the case where that boundary is easiest to forget.
 
 **Ideas for 0.3.0 from this:** a wildcard/host DNS tool (dnsmasq `address`, under the same flow);
 `expose_service`; `exposed_ports`; close by disabling.
+
+## 2026-12-08 — The admin override, live: a key that didn't count, and a rollback that nearly fired
+
+Goal: let Claude read and enforce who can log in to the router (root password, SSH, Wi-Fi), which the
+everyday `mcp` login is deliberately blind to, without making that power always-on.
+
+**The design: two keys.** A second rpcd login, `mcp-admin` (`install.sh --admin`), holds the new
+`openwrt-ubus-mcp-admin` ACL group. The server registers `security_audit`, `ssh_key_only` and
+`wifi_harden` only while `OPENWRT_ADMIN_PASSWORD` is set. Either key alone does nothing: no setting,
+no tools; no admin login, the router refuses. The audit reads no secret: "root has a password" means
+an empty-password root login is refused; "SSH keys installed" is `file stat` on one path, whose
+content the ACL won't let it read; for Wi-Fi it reports the password's length, never its value.
+
+**What the audit found on the lab router:** SSH accepted root's password and had no keys; the Wi-Fi
+was WPA2-only; the Wi-Fi password was 9 characters. Everything else passed.
+
+**Four surprises, each a likely reader question:**
+
+1. *The fake was wrong about refusals.* The tests' fake answered every out-of-scope call with the
+   JSON-RPC "access denied" error. Real rpcd does that only for a method the ACL doesn't grant at
+   all. For a granted method on a config or path outside the ACL (`uci get` on `dropbear` from the
+   everyday login, `file stat` on `/etc/shadow` from the admin one), it returns ubus status 6,
+   "permission denied". Both are refusals; the client must treat both as such, and now the fake
+   models both.
+
+2. *A correct key the router ignored.* The laptop's ed25519 key was in `authorized_keys`, byte for
+   byte, with a matching fingerprint, and the router still asked for root's password. Permissions
+   were fine and the log said nothing. The clue was the first connection: the router presented an
+   **RSA** host key. Builds for small-flash devices like this one leave ed25519 out of dropbear, and
+   it skips such keys silently. An RSA key worked at once. The design lesson: `ssh_key_only` had
+   checked only that a key file exists. Applied an hour earlier, it would have locked SSH out, and
+   the rollback would not have saved it: its check logs in over ubus, not SSH. The tool now applies
+   only with `key_login_tested=true`, after a real key login.
+
+3. *A rollback that nearly fired on a good change.* The server's host was on the Wi-Fi it was
+   changing (WPA2 → WPA2/WPA3 mixed). The radio restarted, the host reconnected, and the check
+   succeeded on attempt 3 of 3, 23 s into a 30 s window. One slower reconnect and a working change
+   would have been undone. Wi-Fi changes now get a 60 s window and 10 checks. Some clients took
+   about 5½ minutes to come back; a confirm-or-rollback design can only wait for the server's own
+   host, not for every device.
+
+4. *Counting devices by guesswork.* "Five ESP32s, four are back" sent us looking for a board that
+   had failed WPA3. Matching MACs (`esptool read-mac` on each port) against the router's leases
+   showed the fifth runs firmware with no Wi-Fi at all, so it had never joined. Go by MAC, not by
+   head count.
+
+**Changing the Wi-Fi password when the server is on that Wi-Fi.** Deliberately not a tool (no
+rollback can protect it). The order that worked: give the server's host the new password first
+(NetworkManager stores it without dropping the link), change the key in LuCI with *Apply
+unchecked* (a normal apply waits for the browser, which has just lost the Wi-Fi, and reverts after
+90 s), then reconnect the laptop and reflash the boards from one shared secrets file. The audit
+then showed the new length, 20.
+
+**Also built:** `exposed_ports` (what the upstream network can reach, from the config, each entry
+marked made-by-server or OpenWrt default; on the lab router only the defaults are open and both
+proxy forwards show as disabled) and `port_forward_set_enabled` / `firewall_rule_set_enabled`
+(open or close in place, several in one change, so "open the proxy for this test, close it after"
+is two requests).
