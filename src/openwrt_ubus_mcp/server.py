@@ -18,6 +18,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from . import __version__, tools, writes
+from .probes import PROBE_DEADLINE, parse_targets
 from .redact import ScrubFilter, SecretStore, clean
 from .ubus import UbusClient, UbusError
 
@@ -29,7 +30,8 @@ WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint
 CONFIRM_NOTE = (
     " Without confirm=true this only returns a preview of the UCI changes and changes nothing. "
     "With confirm=true it applies them with the router's rollback timer, checks the router still "
-    "answers, and confirms; if the check fails, the router restores the old config by itself."
+    "answers (and that any configured probes connect), and confirms; if a check fails, the router "
+    "restores the old config by itself."
 )
 
 INSTRUCTIONS = (
@@ -54,6 +56,8 @@ class Settings:
     allowed_hosts: list[str] = field(default_factory=list)
     rollback_timeout: int = 30
     settle: float = 5.0
+    probes: str = ""
+    probe_deadline: float = PROBE_DEADLINE
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -75,6 +79,8 @@ class Settings:
             allowed_hosts=[h.strip() for h in e.get("MCP_HTTP_ALLOWED_HOSTS", "").split(",") if h.strip()],
             rollback_timeout=int(e.get("OPENWRT_ROLLBACK_TIMEOUT", cls.rollback_timeout)),
             settle=float(e.get("OPENWRT_SETTLE_SECONDS", cls.settle)),
+            probes=e.get("OPENWRT_PROBES", ""),
+            probe_deadline=float(e.get("OPENWRT_PROBE_DEADLINE", cls.probe_deadline)),
         )
 
 
@@ -289,9 +295,15 @@ def main(argv: list[str] | None = None) -> int:
 
     client = UbusClient(s.url, s.user, s.password, secrets=secrets, verify=s.verify_tls)
     try:
-        writer = writes.Writer(client, timeout=s.rollback_timeout, settle=s.settle)
+        writer = writes.Writer(
+            client,
+            timeout=s.rollback_timeout,
+            settle=s.settle,
+            probes=parse_targets(s.probes),
+            probe_deadline=s.probe_deadline,
+        )
     except ValueError as e:
-        p.error(f"OPENWRT_ROLLBACK_TIMEOUT / OPENWRT_SETTLE_SECONDS: {e}")
+        p.error(f"OPENWRT_ROLLBACK_TIMEOUT / OPENWRT_SETTLE_SECONDS / OPENWRT_PROBES / OPENWRT_PROBE_DEADLINE: {e}")
     mcp = build_server(client, writer)
 
     if s.transport == "stdio":

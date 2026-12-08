@@ -838,3 +838,38 @@ patch is the test.
 
 **Glama:** `glama.json` (maintainers KK4HFJ) claims the listing, and the README carries Glama's
 score badge, which awesome-mcp-servers wants as a backlink. The README also links the blog post.
+
+---
+
+## 2026-12-08 — 0.2.0: connectivity probes, one deadline (krotname's suggestions)
+
+From the OpenWrt forum thread (krotname, Dec 6–7): the fresh-login check confirms a change as long
+as *management* still works, even if a forwarding rule broke client access. He also asked for the
+probe set to have one deadline inside the rollback window, not a timeout per host, and for a slow
+or skipped probe to leave the change unconfirmed. He agreed to be credited as krotname.
+
+**What changed** (`probes.py`, `Writer`):
+- `OPENWRT_PROBES`: `host:port` targets (IPv6 as `[addr]:port`). After the fresh-login check
+  passes, every target gets a TCP connect, all at once.
+- `OPENWRT_PROBE_DEADLINE` (default 8 s) covers the **whole set**. A refused target is retried
+  every second until then, since services may still be reloading. Anything not connected by the
+  deadline counts as failed: no `uci confirm`, and the router rolls back.
+- The Writer refuses to start unless settle + check retries + probe deadline end at least 10 s
+  before the rollback timeout (defaults: 5 + 6 + 8 = 19 ≤ 20).
+- The probes also run once *before* apply, with no retries. If one already fails, the tool returns
+  `not_applied` and nothing is applied: otherwise a dead NAS would roll back every change, and the
+  message would blame the change.
+- README: the checks only test paths the server's host can see. That's under Connectivity probes
+  and in Limits.
+
+**Tests:** 21 new (`tests/test_probes.py`), 144 in all. Mutation-checked:
+- not setting `ok = False` on a failed probe fails two tests
+- giving each host its own deadline fails `test_one_deadline_for_the_whole_set`
+
+**Live, lab router (OpenWrt 25.12.6), with a disabled rule `mcp:probe-test`:**
+- A: probe on the router's own HTTP port. Check passed at +5.7 s, probe reachable at +5.8 s,
+  confirmed; then removed.
+- B: same probe reachable before apply, refused after it. Check passed at +5.1 s. The probe was
+  `UNFINISHED at the 8 s deadline, last: connection refused` at +13.1 s, not confirmed. The router
+  rolled it back by +31.7 s, and the rule was gone afterwards.
+- `live_check.py`: PASS.

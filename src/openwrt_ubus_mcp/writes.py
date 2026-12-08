@@ -6,9 +6,10 @@ Flow (docs/PLAN.md):
       → preview: return ``uci changes`` and revert          (the default: confirm=False)
       → with confirm=True: ``uci apply {rollback: true, timeout}``
       → check: a *fresh* login reads ``system board``
-      → pass: ``uci confirm`` (same session as the apply)
-      → fail: no confirm; the router restores the old config by itself when the timeout
-        ends, and we watch until the config is back as it was.
+      → probes (optional, see probes.py): TCP connections from this host, one shared deadline
+      → all pass: ``uci confirm`` (same session as the apply)
+      → any fail, or a probe unfinished at the deadline: no confirm; the router restores the old
+        config by itself when the timeout ends, and we watch until the config is back as it was.
 
 Staged changes are always reverted on any error, so nothing is ever left half-staged.
 Every section the server creates is a *named* section starting ``mcp_``; the remove tools
@@ -24,6 +25,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from .probes import PROBE_DEADLINE, RETRY, Connect, Target, run_probes, tcp_connect
 from .ubus import UbusClient, UbusError
 
 PREFIX = "mcp_"
@@ -166,6 +168,10 @@ class Writer:
         settle: float = SETTLE,
         check_attempts: int = 3,
         check_interval: float = 3.0,
+        probes: list[Target] | tuple[Target, ...] = (),
+        probe_deadline: float = PROBE_DEADLINE,
+        probe_connect: Connect = tcp_connect,
+        probe_retry: float = RETRY,
         poll_interval: float = 2.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -178,9 +184,20 @@ class Writer:
         self.settle = settle
         if not 0 <= settle <= 20:
             raise ValueError("the settle delay must be between 0 and 20 s")
-        # The last check must finish well inside the rollback window, or confirm comes too late.
-        if settle + (check_attempts - 1) * check_interval > timeout - 10:
-            raise ValueError("settle and check retries must end at least 10 s before the rollback timeout")
+        self.probes = list(probes)
+        self.probe_deadline = probe_deadline
+        self.probe_connect = probe_connect
+        self.probe_retry = probe_retry
+        if self.probes and not 0 < probe_deadline <= 60:
+            raise ValueError("the probe deadline must be more than 0 and at most 60 s")
+        # The last check, and the probes after it, must finish well inside the rollback window,
+        # or confirm comes too late.
+        budget = settle + (check_attempts - 1) * check_interval + (probe_deadline if self.probes else 0)
+        if budget > timeout - 10:
+            raise ValueError(
+                f"settle, check retries and the probe deadline add up to {budget:g} s; they must end at "
+                f"least 10 s before the rollback timeout ({timeout} s)"
+            )
         self.poll_interval = poll_interval
         self.sleep = sleep
         self.clock = clock
@@ -229,6 +246,27 @@ class Writer:
                     "next": "Nothing has changed yet. Call again with confirm=true to apply. The router "
                     f"rolls the change back by itself if it isn't confirmed within {self.timeout} s.",
                 }
+            if self.probes:
+                # Probe before applying: a target that is already unreachable would make every change
+                # roll back, for a reason that has nothing to do with the change.
+                try:
+                    base = await run_probes(
+                        self.probes, self.probe_deadline, connect=self.probe_connect, keep_trying=False
+                    )
+                except BaseException:
+                    await self._revert(session, configs)
+                    raise
+                if not base.ok:
+                    await self._revert(session, configs)
+                    return {
+                        "status": "not_applied",
+                        "summary": summary,
+                        "changes": changes,
+                        **detail,
+                        "probes": base.lines,
+                        "message": "A probe already fails before the change, so nothing was applied. Fix "
+                        "that target, or take it out of OPENWRT_PROBES, then try again.",
+                    }
             return await self._apply(session, configs, summary, changes, detail, before)
 
     async def _apply(
@@ -267,6 +305,15 @@ class Writer:
             if ok:
                 break
 
+        reason = "The check after apply failed"
+        if ok and self.probes:
+            res = await run_probes(self.probes, self.probe_deadline, connect=self.probe_connect, retry=self.probe_retry)
+            for line in res.lines:
+                mark(line)
+            if not res.ok:
+                ok = False
+                reason = "A probe failed or did not finish within its deadline"
+
         if ok:
             try:
                 await self.c.call_in(session, "uci", "confirm", {})
@@ -284,8 +331,7 @@ class Writer:
             **detail,
             "timeline": timeline,
             "message": (
-                "The check after apply failed, so the change was not confirmed and the router "
-                "restored the previous config by itself."
+                f"{reason}, so the change was not confirmed and the router restored the previous config by itself."
                 if restored
                 else "The change was not confirmed, and the config did not return to its previous "
                 "state in the expected time. Check the router (LuCI) before trying again."

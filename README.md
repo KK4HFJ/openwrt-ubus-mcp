@@ -12,7 +12,7 @@ confirmed only after a fresh login proves the router still answers, so a bad fir
 reverts itself instead of locking you out. Wi-Fi keys and passwords are redacted before
 anything leaves the server.
 
-Status: **v0.1.1**, December 2026, on [PyPI](https://pypi.org/project/openwrt-ubus-mcp/), GHCR and the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.KK4HFJ/openwrt-ubus-mcp). MIT licensed. The engineering notebook
+Status: **v0.2.0**, December 2026, on [PyPI](https://pypi.org/project/openwrt-ubus-mcp/), GHCR and the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.KK4HFJ/openwrt-ubus-mcp). MIT licensed. The engineering notebook
 ([docs/NOTEBOOK.md](https://github.com/KK4HFJ/openwrt-ubus-mcp/blob/main/docs/NOTEBOOK.md)) records how it was built and live-tested, including the
 rpcd behaviour the live tests uncovered. The story behind it, in plain words: [Letting Claude manage my OpenWrt router, without giving
 it the keys](https://kk4hfj.com/blog/openwrt-ubus-mcp).
@@ -44,6 +44,8 @@ purpose (see [Limits](#limits)). It is not affiliated with the OpenWrt project.
    **fresh login** still works, and only then sends `uci confirm`. If the router stops
    answering, nothing confirms the change and the router restores the old config on its own.
    The server watches until it has, and reports `rolled_back`.
+   Optional [connectivity probes](#connectivity-probes) can also be required to pass before
+   the confirm.
 5. **Only its own entries.** Sections the server creates are named `mcp_*` in UCI, and its
    firewall entries show in LuCI as `mcp:<name>`. The remove tools refuse anything else
    unless you pass `force: true`.
@@ -128,10 +130,38 @@ Settings come from environment variables (see [example.env](https://github.com/K
 | `OPENWRT_VERIFY_TLS` | `true` | `false`, or a CA file, for a self-signed router certificate |
 | `OPENWRT_ROLLBACK_TIMEOUT` | `30` | seconds before an unconfirmed change is rolled back |
 | `OPENWRT_SETTLE_SECONDS` | `5` | wait after apply before the check (0 to 20) |
+| `OPENWRT_PROBES` | | optional `host:port` targets that must still connect before a change is confirmed; see [Connectivity probes](#connectivity-probes) |
+| `OPENWRT_PROBE_DEADLINE` | `8` | seconds for the whole probe set, not per target |
 | `MCP_TRANSPORT` | `stdio` | or `http` (streamable HTTP) |
 | `MCP_HTTP_BIND` / `MCP_HTTP_PORT` | `127.0.0.1` / `8765` | HTTP only |
 | `MCP_BEARER_TOKEN` | | required for HTTP |
 | `MCP_HTTP_ALLOWED_HOSTS` | | extra Host names accepted over HTTP, e.g. `example-host` |
+
+### Connectivity probes
+
+The fresh-login check proves only that **the server can still reach rpcd**. A port forward or
+traffic rule can break other paths while management keeps working, and that change would still
+be confirmed. Probes close part of that gap. Name some `host:port` targets that matter to you:
+
+```
+OPENWRT_PROBES=192.168.1.10:445,192.168.1.20:554,[fd00::5]:22
+OPENWRT_PROBE_DEADLINE=8
+```
+
+After the fresh-login check passes, the server opens a TCP connection to every target at once.
+The whole set shares **one deadline**, which has to end at least 10 s before the rollback timeout
+(the server refuses to start otherwise). A target that refuses is tried again until the deadline,
+because services may still be reloading. **Any probe that fails, or hasn't connected when the
+deadline ends, leaves the change unconfirmed**, and the router rolls it back. The timeline in the
+result shows each probe's outcome.
+
+The same probes run once before a change is applied. If one already fails, nothing is applied
+(status `not_applied`): the change would only roll back, for a reason that has nothing to do with it.
+
+**The limit: probes only test paths the server's host can see.** They are TCP connections made
+from the machine the server runs on, so they can show that this machine can still reach a LAN
+device, or a forwarded port. They can't show what a client on another network segment, or on the
+internet, now sees. Choose targets on the path the change could break.
 
 ### stdio, started by your MCP client
 
@@ -194,6 +224,9 @@ suit you better.
 - **No reboot, packages, upgrades or shell.** The ACL doesn't allow them.
 - **IPv4 for leases and port forwards.** DHCPv6 leases are shown but not managed.
 - **One router per server.** Run one instance per router.
+- **The checks only see what the server's host can see.** The fresh login, and any probes, are
+  made from the machine the server runs on. A change that only breaks other clients' paths is
+  confirmed unless a probe covers that path.
 - **Rollback restores the router's config, not what happened meanwhile.** It can't undo what a
   client did during the 30 s window.
 

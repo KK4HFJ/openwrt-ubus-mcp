@@ -7,12 +7,12 @@
     "url": "https://github.com/KK4HFJ/openwrt-ubus-mcp",
     "source": "github"
   },
-  "version": "0.1.1",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "openwrt-ubus-mcp",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "transport": {
         "type": "stdio"
       },
@@ -42,7 +42,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/kk4hfj/openwrt-ubus-mcp:0.1.1",
+      "identifier": "ghcr.io/kk4hfj/openwrt-ubus-mcp:0.2.0",
       "transport": {
         "type": "stdio"
       },

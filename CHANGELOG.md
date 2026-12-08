@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 — 2026-12-08
+
+- New: optional connectivity probes (`OPENWRT_PROBES`). After the fresh-login check, the server
+  opens a TCP connection to each `host:port` target before it confirms a change. The whole set
+  shares one deadline (`OPENWRT_PROBE_DEADLINE`, default 8 s), which must end at least 10 s before
+  the rollback timeout. A probe that fails, or hasn't connected by the deadline, leaves the change
+  unconfirmed, and the router rolls it back.
+- New: the probes also run once before a change is applied. If one already fails, nothing is
+  applied and the tool returns `not_applied`.
+- Docs: the README says plainly that the checks only test paths the server's host can see.
+- Thanks to krotname on the OpenWrt forum, who asked what happens when management still works
+  but a forwarding rule breaks client access, and suggested one deadline for the whole probe set
+  rather than a timeout per host.
+
 ## 0.1.1 — 2026-12-05
 
 - Fixed: README images and links on PyPI. They were relative to the repository, which PyPI can't
