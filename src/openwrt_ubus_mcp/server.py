@@ -287,9 +287,9 @@ def build_server(
         @mcp.tool(annotations=READ_ONLY)
         async def security_audit() -> dict[str, Any]:
             """Admin override. Who can log in to the router, and how: whether root has a password, SSH
-            password logins and keys, Wi-Fi encryption, WPS and password length (never the password),
-            the router's logins and their access, and the management allow/block rules. Findings first,
-            most severe first. Reads only."""
+            password logins and whether keys are installed (not their types), Wi-Fi encryption, WPS and
+            password length (never the password), the router's logins and their access, and the
+            management allow/block rules. Findings first, most severe first. Reads only."""
             return await run(lambda: admin.security_audit(ao.writer.c))
 
         @write_tool
@@ -340,11 +340,13 @@ def http_app(mcp: MCPServer, settings: Settings) -> Any:
     hosts = [f"{settings.http_bind}:*"] if settings.http_bind not in ("0.0.0.0", "::") else []
     hosts += ["127.0.0.1:*", "localhost:*"]
     for h in settings.allowed_hosts:
-        hosts.append(h if ":" in h else f"{h}:*")
+        # A bare name matches with or without a port: behind a reverse proxy on 80/443 the Host
+        # header carries no port, and the SDK's "name:*" pattern alone needs one.
+        hosts += [h] if ":" in h else [h, f"{h}:*"]
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
-        allowed_origins=[f"http://{h}" for h in hosts],
+        allowed_origins=[f"{scheme}://{h}" for h in hosts for scheme in ("http", "https")],
     )
     app = mcp.streamable_http_app(transport_security=security, host=settings.http_bind)
     return BearerAuth(app, settings.bearer_token)

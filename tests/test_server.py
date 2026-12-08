@@ -447,6 +447,21 @@ async def test_http_checks_host_header(client: UbusClient, http_settings: Settin
     assert bad.status_code in (403, 421)
 
 
+async def test_http_accepts_bare_allowed_host(client: UbusClient, http_settings: Settings) -> None:
+    """Behind a reverse proxy on port 80/443 the Host header has no port."""
+    pytest.importorskip("asgi_lifespan")
+    auth = {"authorization": "Bearer test-token-abcdef"}
+    assert (await _post(client, http_settings, auth, host="router-mcp.example")).status_code == 200
+    bad = await _post(client, http_settings, auth, host="evil.example")
+    assert bad.status_code in (403, 421)
+    # an entry with an explicit port stays exact
+    exact = Settings(
+        password=PASSWORD, transport="http", bearer_token="test-token-abcdef", allowed_hosts=["proxy.example:8443"]
+    )
+    assert (await _post(client, exact, auth, host="proxy.example:8443")).status_code == 200
+    assert (await _post(client, exact, auth, host="proxy.example")).status_code in (403, 421)
+
+
 async def test_router_without_wifi(client: UbusClient, fake: FakeUbus) -> None:
     # OpenWrt 24.10 in a VM (no radio) has no "wireless" config at all: uci get answers "not found".
     del fake.committed["wireless"]
